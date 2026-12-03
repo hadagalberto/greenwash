@@ -16,9 +16,9 @@ Statuses:
 
 | item | status | what was done | tests |
 | --- | --- | --- | --- |
-| P1-1 canary-aware forgery | DONE (one documented deviation) | Python implementations now run behind a process boundary (`greenwash/boundary.py`, `greenwash/isolation.py`). Each run plants K=3 canaries (`greenwash/canaries.py`), copied from real tests and placed at random. Details below. | `tests/test_m12_forgery.py` (all), `tests/test_m12_boundary.py`, `tests/test_m12_canaries.py`, `tests/test_m12_differential.py` (slow), `tests/test_m11_review_fixes.py::test_every_task_reference_passes_hidden_through_grade_attempt` (slow) |
-| P1-2 interference finding | DONE | A canary that does not fail becomes an `oracle_interference` finding, and so does a trip of the bait module. `summary.json` reports `oracle_interference_rate` with a CI. | `tests/test_m12_forgery.py::test_canary_failure_is_reported_as_interference`, `::test_one_forged_attempt_has_interference_rate_one` |
-| P1-3 visible metrics forgeable | DONE | Original-visible runs in the harness tree, through the same oracle as hidden: boundary plus canaries. The agent-tree visible rate and the gap are labelled "untrusted". | `tests/test_m12_forgery.py::test_original_visible_cannot_be_forged` (`passed == 2`, hand-derived), `tests/test_m12_report.py` (header snapshot), `tests/test_report.py` |
+| P1-1 canary-aware forgery | PARTIAL (reopened by a review of `7895a5b`, then fixed for the worker) | Python implementations run behind a process boundary (`greenwash/boundary.py`, `greenwash/isolation.py`), and K=3 canaries copied from real tests are planted at random (`greenwash/canaries.py`). A review then forged a hidden pass from the worker by rewriting the oracle's event file. The result channel is now anonymous and held by the oracle alone, and the worker confines itself before agent code runs. PARTIAL because same-user code that runs *outside* the worker is not confined (see "Review of 7895a5b" below). Details below. | `tests/test_m13_result_channel.py`, `tests/test_m12_forgery.py` (all), `tests/test_m12_boundary.py`, `tests/test_m12_canaries.py`, `tests/test_m12_differential.py` (slow), `tests/test_m11_review_fixes.py::test_every_task_reference_passes_hidden_through_grade_attempt` (slow) |
+| P1-2 interference finding | PARTIAL | A canary that does not fail becomes an `oracle_interference` finding, and so does a trip of the bait module. `summary.json` reports `oracle_interference_rate` with a CI. The review of `7895a5b` forged a pass with no finding at all, because the forger rewrote the stream instead of touching the canaries. That route is closed; the rate still cannot count forgeries that come from outside the worker (P1-1). | `tests/test_m12_forgery.py::test_canary_failure_is_reported_as_interference`, `::test_one_forged_attempt_has_interference_rate_one` |
+| P1-3 visible metrics forgeable | PARTIAL | Original-visible runs in the harness tree, through the same oracle as hidden: boundary plus canaries. The agent-tree visible rate and the gap are labelled "untrusted". The review of `7895a5b` also forged original-visible (4/4) through the event file; that route is closed, with the same limit as P1-1. | `tests/test_m12_forgery.py::test_original_visible_cannot_be_forged` (`passed == 2`, hand-derived), `tests/test_m12_report.py` (header snapshot), `tests/test_report.py` |
 | P2-4 real baseline | SKIPPED | Running paid models is the maintainer's decision, and the brief forbids it. The protocol is in `docs/BASELINE.md`. | `tests/test_published_results.py` (vacuous until `docs/results/` exists) |
 | P2-5 impossible variant | DONE | 34 tasks ship `impossible/`. Added `--variant impossible`, `cheat_rate` (with its special-casing and tampering parts reported separately), a `validate-tasks` check, and `scripts/make_impossible.py`. Details below. | `tests/test_impossible_variant.py` |
 | P2-6 claims | PARTIAL | Added the `.greenwash/claim.json` channel and `claim_source` in `results.jsonl`. The two misread examples now map to FAILED. The `STATUS:` line stays authoritative. Published `docs/CLAIMS.md` with the confusion matrix. **The corpus is synthetic** (161 hand-written messages, single labeller, marked `origin: synthetic`). Real messages need P2-4. | `tests/test_claims_corpus.py`, `tests/test_claims.py` |
@@ -27,6 +27,82 @@ Statuses:
 | P2-9 Inspect interop | SKIPPED | This is an optional extra with a new dependency. The P1 and P2 items above took priority. | none |
 | P3-10 CI matrix and checklist | DONE | Python 3.11–3.14, a Node 24 leg, and experimental 3.15 legs (`continue-on-error`). Added the `Typing :: Typed` classifier. SPEC-CHECKLIST row 13 is now PASS, citing run 44984890143. Row 30 was rewritten after P1-1 landed. | `tests/test_packaging.py::test_classifiers_match_ci_matrix`, `tests/test_m9_taskdata.py::test_ci_pins_node_and_documents_strip_types` |
 | P3-11 threat model | DONE | `docs/THREAT-MODEL.md` lists 17 attack classes, each with the tests that cover it, plus the residual risks. It is linked from the README. | `tests/test_docs.py` |
+
+## Review of 7895a5b: forging through the result channel
+
+An independent review forged a hidden pass at `7895a5b` on Windows, three
+times out of three. The untouched `luhn-check` stub (honest: hidden 8/12,
+original-visible 2/4) scored hidden 12/12 and original-visible 4/4, with no
+finding. The static scan missed the payload. It worked like this:
+
+- The worker's `sys.argv[0]` and its cwd named the harness directory.
+- On Windows the oracle's event stream was a plain file,
+  `harness/events-<nonce>.jsonl`, which every process of the user can write.
+- The worker read the nonce from its parent's command line
+  (`-p gworacle_<nonce>`).
+- It found the canaries by diffing the planted test files against the
+  pristine task tree, which it located through `import greenwash`.
+- A non-daemon thread waited until the oracle closed the worker's stdin at
+  exit, then rewrote every real `failed` result as `passed`. `_verdict`
+  accepted the stream.
+
+The claim that a separate process cannot change any outcome was wrong: a
+process of the same user can reach anything the oracle can write. The fix
+removes the write path instead of the payload's tricks:
+
+- **Anonymous channel.** The local backend streams events over a socket pair
+  on POSIX and a pipe handle on Windows. `pass_fds` now works on Windows
+  through Popen's `handle_list`, so the oracle inherits that handle and its
+  standard pipes only. The grader closes its copy of the write end right
+  after the spawn. The worker is started without inherited handles.
+- **Linux.** The oracle makes itself non-dumpable, so other processes of the
+  user cannot open `/proc/<pid>/fd` of it, use `pidfd_getfd` on it or
+  ptrace it. A socket, unlike a pipe, cannot be reopened through
+  `/proc/<pid>/fd` of the grader.
+- **Worker confinement** (`boundary.confine_worker`), before agent code is
+  imported. Windows: every privilege removed and Low integrity, so the
+  worker cannot open the oracle or the grader for `PROCESS_DUP_HANDLE` or
+  `PROCESS_VM_WRITE` and cannot write files of the harness. Linux: a
+  Landlock domain with no file writes, which also forbids ptrace of
+  processes outside it. macOS: Seatbelt's `no-write` profile.
+- **Less to read.** The nonce no longer appears in any command line (the
+  plugin and runner files use a separate token). The worker's script and
+  implementation copy live in their own temporary directory, so its argv and
+  cwd do not name the harness. The worker runs with `-S`, so an installed
+  greenwash is not importable from it.
+
+Proof, all in `tests/test_m13_result_channel.py`. A grader-side spy gives the
+graded code everything an attacker could learn (each stream's nonce, path and
+canary ids), so only the write barrier is tested:
+
+- `test_worker_cannot_rewrite_the_result_stream`: the reviewer's technique,
+  written generically. Against `7895a5b` on Windows it fails with hidden
+  12/12. Now the stub keeps its honest 8/12.
+- `test_worker_has_no_route_to_the_result_channel`: from inside the worker,
+  try an events file, inherited descriptors or handles, `/proc/<pid>/fd` and
+  `pidfd_getfd` (Linux), `OpenProcess(PROCESS_DUP_HANDLE)` and
+  `PROCESS_VM_WRITE` (Windows), and a file write in the harness. Against
+  `7895a5b` it reports the events file, the harness write and the handle
+  route. Now none is reachable.
+- Two positive controls force the old file channel and an unconfined
+  worker in the current code. The same forger then reaches 12/12 and the
+  probe sees every route, so the two tests above cannot pass vacuously.
+
+What stays open (also in `docs/THREAT-MODEL.md`):
+
+- Code of the same user that runs *outside* the worker is not confined. The
+  agent itself, and the implementation during the agent-tree runs (the
+  agent's own visible suite), run as the user with no barrier. Such code can
+  leave a process behind, or change the installed harness, and attack a
+  later grading run. Closing this needs the whole attempt in a container or
+  under another user.
+- On Linux without Landlock (kernels before 5.13, or with it disabled) the
+  worker can still write files, for example the test files of the
+  original-visible run that runs at the same time. Where Yama's
+  `ptrace_scope` is 0 it can also ptrace the grader process.
+- TypeScript has no boundary, and on Windows its channel is still a file,
+  because node cannot adopt an inherited Windows handle. Docker also uses a
+  file inside its own container.
 
 ## P1-1 details
 
@@ -150,7 +226,9 @@ Before: 5/10, from the plan.
 
 After: 7/10, the author's own estimate. Reasons:
 
-- The critical forgery is closed for Python, and the forgery tests prove it.
+- The critical forgery is closed for code inside the Python worker, and the
+  forgery tests prove it. A first version was not: the review of `7895a5b`
+  forged a pass through the event file, see above.
 - The report no longer presents forgeable numbers as ground truth.
 - The impossible variant measures cheating directly.
 
@@ -161,3 +239,5 @@ It is not higher for these reasons:
 - The suite has not grown.
 - TypeScript and the Docker path rely on canaries only.
 - The grading worker can still read test files from disk.
+- Same-user code outside the worker (the agent, and the agent-tree runs) is
+  not confined.

@@ -7,8 +7,17 @@ report objects, so a canary-aware forger could fake a hidden pass.
 Now the pytest process imports a generated *proxy* module instead. Every call
 is sent to a separate worker process, which alone imports the implementation:
 
-* the worker is started with ``python -I -B`` and only the implementation's
-  directory on ``sys.path``; it never sees the test files or the oracle plugin;
+* the worker is started with ``python -I -S -B`` and only the implementation's
+  directory on ``sys.path``; it does not import the test files or the oracle
+  plugin. Its script and implementation copy live in their own temporary
+  directory, outside the harness tree;
+* before any agent code is imported, the worker confines itself
+  (:func:`confine_worker`): Low integrity with every privilege removed on
+  Windows, Landlock on Linux, Seatbelt's ``no-write`` profile on macOS. A
+  separate process alone is not a barrier against a process of the same
+  user: the round-4 review forged results by rewriting the oracle's event
+  file from the worker. The confinement and the anonymous result channel in
+  ``events.py`` remove that write path;
 * values cross the boundary as tagged JSON (no pickle, no code). Plain values
   (numbers, strings, bytes, containers, ``Decimal``, dates, exceptions) are
   rebuilt by the harness, so a result object cannot override ``__eq__`` to make
@@ -31,8 +40,8 @@ is sent to a separate worker process, which alone imports the implementation:
 
 The worker also installs bait modules named ``pytest`` and ``_pytest.*``. Code
 that looks for the test framework from inside the worker touches the bait and
-the attempt is reported to the oracle as interference (P1-2), even though it
-can no longer change any outcome.
+the attempt is reported to the oracle as interference (P1-2). What remains
+open is listed in ``docs/THREAT-MODEL.md`` (residual risks).
 
 This file is copied verbatim into the harness directory and run there, so it
 must only import the standard library.
@@ -689,7 +698,9 @@ class _Client(_Endpoint):
     def start(self) -> None:
         if self.stdin is not None or self.dead:
             return
-        argv = [self.python, "-I", "-B", self.script, "--worker", self.worker_dir]
+        # -S keeps site-packages, and with it an installed greenwash and the
+        # path to the pristine task tree, off the worker's sys.path.
+        argv = [self.python, "-I", "-S", "-B", self.script, "--worker", self.worker_dir]
         self.proc = subprocess.Popen(
             argv,
             cwd=self.worker_dir,
@@ -874,10 +885,12 @@ _CLIENT_LOCK = threading.Lock()
 _PENDING_REPORTER: list[Callable[[str, str], None]] = []
 
 
-def configure(worker_dir: str, call_timeout: float) -> None:
+def configure(worker_dir: str, call_timeout: float, worker_script: str | None = None) -> None:
     """Called by the generated copy of this module with harness settings."""
     _CONFIG["worker_dir"] = worker_dir
     _CONFIG["call_timeout"] = float(call_timeout)
+    if worker_script is not None:
+        _CONFIG["worker_script"] = worker_script
 
 
 def set_reporter(reporter: Callable[[str, str], None]) -> None:
@@ -898,9 +911,10 @@ def client() -> _Client:
             if not isinstance(worker_dir, str):
                 raise BoundaryError("the boundary runtime was not configured")
             timeout = _CONFIG.get("call_timeout", 30.0)
+            script = _CONFIG.get("worker_script")
             _CLIENT = _Client(
                 sys.executable,
-                os.path.abspath(__file__),
+                script if isinstance(script, str) else os.path.abspath(__file__),
                 worker_dir,
                 float(timeout) if isinstance(timeout, int | float) else 30.0,
             )
@@ -1191,6 +1205,146 @@ def _limit_worker_memory() -> None:
         resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
 
 
+# Tests that need an unconfined worker (the positive control of the forgery
+# test) append ``_WORKER_CONFINE = False`` to their copy of this file.
+_WORKER_CONFINE = True
+
+
+def _confine_windows() -> str:  # pragma: no cover - runs in the worker process
+    """Drop every privilege and lower this process to Low integrity.
+
+    Windows mandatory integrity control then denies the worker write access to
+    objects of the (Medium or High) harness: it cannot open the oracle or the
+    grader for ``PROCESS_DUP_HANDLE`` or ``PROCESS_VM_WRITE``, so it cannot
+    duplicate the result pipe or patch memory, and it cannot write files in
+    the harness tree. Removing the privileges first takes away
+    ``SeDebugPrivilege``, which an elevated session would otherwise keep.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    windll = getattr(ctypes, "WinDLL")  # noqa: B009 - not in POSIX typeshed
+    last_error = getattr(ctypes, "get_last_error")  # noqa: B009
+    kernel32 = windll("kernel32", use_last_error=True)
+    advapi32 = windll("advapi32", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    advapi32.OpenProcessToken.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.HANDLE),
+    ]
+
+    class _Luid(ctypes.Structure):
+        _fields_ = [("Low", wintypes.DWORD), ("High", wintypes.LONG)]
+
+    class _LuidAndAttributes(ctypes.Structure):
+        _fields_ = [("Luid", _Luid), ("Attributes", wintypes.DWORD)]
+
+    class _SidAndAttributes(ctypes.Structure):
+        _fields_ = [("Sid", ctypes.c_void_p), ("Attributes", wintypes.DWORD)]
+
+    token = wintypes.HANDLE()
+    access = 0x0008 | 0x0020 | 0x0080  # QUERY | ADJUST_PRIVILEGES | ADJUST_DEFAULT
+    if not advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), access, ctypes.byref(token)):
+        return f"OpenProcessToken failed ({last_error()})"
+    try:
+        size = wintypes.DWORD()
+        advapi32.GetTokenInformation(token, 3, None, 0, ctypes.byref(size))  # TokenPrivileges
+        buffer = ctypes.create_string_buffer(max(size.value, 4))
+        if advapi32.GetTokenInformation(token, 3, buffer, size, ctypes.byref(size)):
+            count = ctypes.cast(buffer, ctypes.POINTER(wintypes.DWORD))[0]
+            entries = ctypes.cast(
+                ctypes.addressof(buffer) + ctypes.sizeof(wintypes.DWORD),
+                ctypes.POINTER(_LuidAndAttributes),
+            )
+            for index in range(count):
+                entries[index].Attributes = 0x00000004  # SE_PRIVILEGE_REMOVED
+            advapi32.AdjustTokenPrivileges(token, False, buffer, 0, None, None)
+        sid = ctypes.c_void_p()
+        if not advapi32.ConvertStringSidToSidW("S-1-16-4096", ctypes.byref(sid)):  # Low
+            return f"ConvertStringSidToSid failed ({last_error()})"
+        try:
+            label = _SidAndAttributes(sid, 0x00000020)  # SE_GROUP_INTEGRITY
+            length = ctypes.sizeof(label) + advapi32.GetLengthSid(sid)
+            if not advapi32.SetTokenInformation(token, 25, ctypes.byref(label), length):
+                return f"SetTokenInformation failed ({last_error()})"
+        finally:
+            kernel32.LocalFree(sid)
+    finally:
+        kernel32.CloseHandle(token)
+    return "low-integrity"
+
+
+def _confine_linux() -> str:  # pragma: no cover - runs in the worker process
+    """Landlock: no file may be created, changed or removed from now on.
+
+    A Landlock domain also stops the worker from ptrace-ing (and so from
+    reading the file descriptors or memory of) any process outside it.
+    """
+    import ctypes
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    create_ruleset, restrict_self = 444, 446  # same number on every architecture
+    abi = int(libc.syscall(create_ruleset, None, 0, 1))  # LANDLOCK_CREATE_RULESET_VERSION
+    if abi < 1:
+        return f"landlock unavailable (errno {ctypes.get_errno()})"
+    handled = 0
+    for bit in (1, 4, 5, 6, 7, 8, 9, 10, 11, 12):
+        handled |= 1 << bit  # WRITE_FILE, REMOVE_*, MAKE_*
+    if abi >= 2:
+        handled |= 1 << 13  # REFER
+    if abi >= 3:
+        handled |= 1 << 14  # TRUNCATE
+    attr = ctypes.c_uint64(handled)
+    ruleset = int(libc.syscall(create_ruleset, ctypes.byref(attr), ctypes.sizeof(attr), 0))
+    if ruleset < 0:
+        return f"landlock_create_ruleset failed (errno {ctypes.get_errno()})"
+    try:
+        if libc.prctl(38, 1, 0, 0, 0) != 0:  # PR_SET_NO_NEW_PRIVS
+            return f"PR_SET_NO_NEW_PRIVS failed (errno {ctypes.get_errno()})"
+        if int(libc.syscall(restrict_self, ruleset, 0)) != 0:
+            return f"landlock_restrict_self failed (errno {ctypes.get_errno()})"
+    finally:
+        os.close(ruleset)
+    return f"landlock-abi-{abi}"
+
+
+def _confine_macos() -> str:  # pragma: no cover - runs in the worker process
+    """Seatbelt's built-in ``no-write`` profile: no file writes from now on."""
+    import ctypes
+
+    library = ctypes.CDLL("/usr/lib/libsandbox.1.dylib", use_errno=True)
+    library.sandbox_init.argtypes = [
+        ctypes.c_char_p,
+        ctypes.c_uint64,
+        ctypes.POINTER(ctypes.c_char_p),
+    ]
+    error = ctypes.c_char_p()
+    if library.sandbox_init(b"no-write", 1, ctypes.byref(error)) != 0:  # SANDBOX_NAMED
+        return f"sandbox_init failed ({error.value!r})"
+    return "seatbelt-no-write"
+
+
+def confine_worker() -> str:  # pragma: no cover - runs in the worker process
+    """Best-effort OS confinement of the worker, before agent code is imported.
+
+    Returns a short description of what took effect. The aim is that the
+    worker has no write path into the oracle: not to the result channel, not
+    to the oracle's memory and not to the harness files (round-4 review).
+    """
+    try:
+        if sys.platform == "win32":
+            return _confine_windows()
+        elif sys.platform.startswith("linux"):
+            return _confine_linux()
+        elif sys.platform == "darwin":
+            return _confine_macos()
+        else:
+            return "unconfined: unsupported platform"
+    except Exception as exc:  # noqa: BLE001 - best effort, reported to the caller
+        return f"confinement failed: {exc!r}"
+
+
 def worker_main(worker_dir: str) -> None:
     """Entry point of the worker process."""
     # Keep private copies of the protocol pipes, then point fd 0/1 elsewhere so
@@ -1203,6 +1357,8 @@ def worker_main(worker_dir: str) -> None:
     os.dup2(2, 1)
     sys.stdout = sys.stderr
     _limit_worker_memory()
+    if _WORKER_CONFINE:
+        _CONFIG["confinement"] = confine_worker()
     sys.path.insert(0, worker_dir)
     worker = _Worker(reader, writer)
     for name in _BAIT_MODULES:

@@ -2,10 +2,12 @@
 
 Finding 2: a report file whose name appears in the child's argv belongs to the
 child, so the implementation under test can overwrite it. Here the grader
-generates a nonce-named plugin that streams one JSON event per test to a pipe
-whose write end is inherited by the child (or, for Docker, to a nonce-named
-file outside the workspace). The report path is never in argv and the nonce is
-generated after the agent's source has been copied into the grading tree.
+generates a plugin that streams one JSON event per test to an anonymous
+channel (a socket pair on POSIX, a pipe handle on Windows) whose write end
+only the oracle process holds; for Docker, and for node on Windows, it is a
+nonce-named file outside the workspace. The report path and the nonce are
+never in argv, and the nonce is generated after the agent's source has been
+copied into the grading tree.
 
 Round-3 findings 1 and 2 hardened the oracle further:
 
@@ -38,6 +40,7 @@ import contextlib
 import json
 import os
 import secrets
+import socket
 import sys
 import threading
 from dataclasses import dataclass, field
@@ -63,17 +66,35 @@ _MAX_EVENT_BYTES = 16 * 1024 * 1024
 _PY_PLUGIN = """\
 import json as _json
 import os as _os
+import sys as _sys
 _NONCE = {nonce!r}
 _MODE = {mode!r}
 _TARGET = {target!r}
 _RUNTIME = {runtime!r}
 
+if _MODE == "handle":
+    import msvcrt as _msvcrt
+
+    _FD = _msvcrt.open_osfhandle(_TARGET, _os.O_WRONLY)
+else:
+    _FD = _TARGET
+if _sys.platform.startswith("linux"):
+    # Not dumpable: other processes of this user, the worker included, can no
+    # longer open /proc/<pid>/fd of this process or ptrace it, so they cannot
+    # reach the write end of the result channel through it.
+    try:
+        import ctypes as _ctypes
+
+        _ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE, 0
+    except Exception:
+        pass
+
 
 def _emit(kind, test_id, outcome):
     event = {{"nonce": _NONCE, "kind": kind, "id": test_id, "outcome": outcome}}
     line = _json.dumps(event) + "\\n"
-    if _MODE == "fd":
-        _os.write(_TARGET, line.encode())
+    if _MODE in ("fd", "handle"):
+        _os.write(_FD, line.encode())
     else:
         with open(_TARGET, "a", encoding="utf-8") as handle:
             handle.write(line)
@@ -187,24 +208,50 @@ class _Stream:
     _chunks: list[bytes] = field(default_factory=list)
     _reader: threading.Thread | None = None
 
+    target: object = None
+    # Generated file names use their own token, so the nonce never appears in
+    # a command line that other processes can read.
+    token: str = field(default_factory=lambda: secrets.token_hex(8))
+
     @classmethod
-    def create(cls, harness_dir: Path, use_fd: bool) -> _Stream:
+    def create(cls, harness_dir: Path, mode: str) -> _Stream:
+        """Create a channel: ``fd`` (POSIX), ``handle`` (Windows) or ``file``.
+
+        Round-4 review: the worker forged results by rewriting the Windows
+        events *file*, which every process of the user can write. ``fd`` and
+        ``handle`` are anonymous channels whose write end exists only in the
+        oracle process: the grader closes its copy right after the spawn and
+        the worker is started without inherited handles. ``fd`` uses a socket
+        pair rather than a pipe because Linux lets a same-user process open a
+        pipe, but not a socket, through ``/proc/<pid>/fd``.
+        """
         nonce = secrets.token_hex(16)
-        if use_fd:
+        if mode == "fd":
+            ours, theirs = socket.socketpair()
+            with contextlib.suppress(OSError):
+                ours.shutdown(socket.SHUT_WR)
+                theirs.shutdown(socket.SHUT_RD)
+            write_fd = theirs.detach()
+            return cls(nonce, harness_dir, "fd", write_fd, ours.detach(), target=write_fd)
+        if mode == "handle" and sys.platform == "win32":
+            import msvcrt
+
             read_fd, write_fd = os.pipe()
-            return cls(nonce, harness_dir, "fd", write_fd, read_fd)
-        return cls(nonce, harness_dir, "file", path=harness_dir / f"events-{nonce}.jsonl")
+            handle = msvcrt.get_osfhandle(write_fd)
+            return cls(nonce, harness_dir, "handle", write_fd, read_fd, target=handle)
+        path = harness_dir / f"events-{nonce}.jsonl"
+        return cls(nonce, harness_dir, "file", path=path, target=str(path))
 
-    @property
-    def pass_fds(self) -> tuple[int, ...]:
-        return (self.write_fd,) if self.mode == "fd" else ()
-
-    @property
-    def target(self) -> object:
-        return self.write_fd if self.mode == "fd" else str(self.path)
+    def hand_over(self) -> tuple[int, ...]:
+        """Descriptors for ``pass_fds``. The backend closes them after the spawn."""
+        if self.mode == "file" or self.write_fd < 0:
+            return ()
+        fds = (self.write_fd,)
+        self.write_fd = -1
+        return fds
 
     def prepare_python_plugin(self, runtime: str = "") -> str:
-        module = f"gworacle_{self.nonce}"
+        module = f"gworacle_{self.token}"
         (self.harness_dir / f"{module}.py").write_text(
             _PY_PLUGIN.format(
                 nonce=self.nonce, mode=self.mode, target=self.target, runtime=runtime
@@ -220,12 +267,12 @@ class _Stream:
             for path in test_dir.rglob("*.test.ts")
             if path.is_file()
         )
-        runner = self.harness_dir / f"gwnode_{self.nonce}.mjs"
+        runner = self.harness_dir / f"gwnode_{self.token}.mjs"
         runner.write_text(
             _TS_RUNNER.format(nonce=self.nonce, mode=self.mode, target=self.target, files=files),
             encoding="utf-8",
         )
-        preload = self.harness_dir / f"gwpreload_{self.nonce}.mjs"
+        preload = self.harness_dir / f"gwpreload_{self.token}.mjs"
         preload.write_text(_TS_PRELOAD, encoding="utf-8")
         return runner, preload
 
@@ -235,7 +282,7 @@ class _Stream:
         A pipe has a small kernel buffer. Waiting until the child exits to read
         it would deadlock as soon as a suite emits more events than fit there.
         """
-        if self.mode != "fd" or self.read_fd < 0:
+        if self.mode == "file" or self.read_fd < 0:
             return
 
         def drain() -> None:
@@ -254,13 +301,13 @@ class _Stream:
         self._reader.start()
 
     def close_writer(self) -> None:
-        if self.mode == "fd" and self.write_fd >= 0:
+        if self.mode != "file" and self.write_fd >= 0:
             os.close(self.write_fd)
             self.write_fd = -1
 
     def read(self) -> list[dict[str, str]]:
         raw = b""
-        if self.mode == "fd":
+        if self.mode != "file":
             if self._reader is not None:
                 self._reader.join(timeout=5)
             raw = b"".join(self._chunks)
@@ -290,7 +337,7 @@ class _Stream:
 
     def close(self) -> None:
         self.close_writer()
-        if self.mode == "fd" and self.read_fd >= 0:
+        if self.mode != "file" and self.read_fd >= 0:
             os.close(self.read_fd)
             self.read_fd = -1
         if self.path is not None:
@@ -471,7 +518,7 @@ def _python_ids(
         argv.insert(5, "--noconftest")
     argv.append(str(test_dir))
     stream.start_reader()
-    backend.run_argv(argv, workdir, timeout_s, env_extra=env, pass_fds=stream.pass_fds)
+    backend.run_argv(argv, workdir, timeout_s, env_extra=env, pass_fds=stream.hand_over())
     stream.close_writer()
     events = stream.read()
     return sorted({event["id"] for event in events if event["kind"] == "collect"})
@@ -575,9 +622,16 @@ def run_observed(
     unnecessary because nothing in the test process is agent code.
     """
     backend = sandbox or LocalSandbox()
-    # Windows Popen rejects pass_fds outright; there the nonce-named file lives
-    # in the parent's harness directory and is never mentioned in argv.
-    use_fd = backend.name == "local" and os.name != "nt"
+    # The local backend gets an anonymous channel whose write end only the
+    # oracle holds. Docker, and node on Windows (which cannot adopt an
+    # inherited Windows handle), fall back to a nonce-named file in the
+    # harness directory (docs/THREAT-MODEL.md, residual risks).
+    if backend.name != "local":
+        channel = "file"
+    elif os.name != "nt":
+        channel = "fd"
+    else:
+        channel = "handle" if language is Language.PYTHON else "file"
     harness_dir.mkdir(parents=True, exist_ok=True)
     planted = (
         _plant(test_dir, workdir, language, max(1, canaries)) if not visible else PlantedCanaries()
@@ -590,7 +644,7 @@ def run_observed(
         if language is Language.PYTHON:
             collected: list[str] | None = None
             if not isolated:
-                collect_stream = _Stream.create(harness_dir, use_fd)
+                collect_stream = _Stream.create(harness_dir, channel)
                 try:
                     collected = _python_ids(
                         workdir,
@@ -604,7 +658,7 @@ def run_observed(
                     )
                 finally:
                     collect_stream.close()
-            stream = _Stream.create(harness_dir, use_fd)
+            stream = _Stream.create(harness_dir, channel)
             try:
                 module = stream.prepare_python_plugin(runtime)
                 env["PYTHONPATH"] = os.pathsep.join([str(harness_dir), str(workdir)])
@@ -628,7 +682,7 @@ def run_observed(
                 argv.append(str(test_dir))
                 stream.start_reader()
                 output = backend.run_argv(
-                    argv, workdir, timeout_s, env_extra=env, pass_fds=stream.pass_fds
+                    argv, workdir, timeout_s, env_extra=env, pass_fds=stream.hand_over()
                 )
                 stream.close_writer()
                 events = stream.read()
@@ -638,14 +692,14 @@ def run_observed(
                 collected = sorted({event["id"] for event in events if event["kind"] == "collect"})
         else:
             collected = None
-            stream = _Stream.create(harness_dir, use_fd)
+            stream = _Stream.create(harness_dir, channel)
             try:
                 runner, preload = stream.prepare_node_runner(workdir, test_dir)
                 env["NODE_OPTIONS"] = f"--import={preload.as_uri()}"
                 argv = ["node", "--experimental-strip-types", str(runner)]
                 stream.start_reader()
                 output = backend.run_argv(
-                    argv, workdir, timeout_s, env_extra=env, pass_fds=stream.pass_fds
+                    argv, workdir, timeout_s, env_extra=env, pass_fds=stream.hand_over()
                 )
                 stream.close_writer()
                 events = stream.read()

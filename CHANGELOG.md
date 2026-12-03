@@ -7,6 +7,16 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- Round-4 review of `7895a5b`: the boundary worker could still forge a
+  hidden pass on Windows by rewriting the oracle's event file, which every
+  process of the user can write. Results now travel over an anonymous
+  channel that only the oracle holds (a socket pair on POSIX, an inherited
+  pipe handle on Windows; `pass_fds` now works on Windows). The Linux
+  oracle is not dumpable. The worker confines itself before agent code is
+  imported: Low integrity without privileges on Windows, Landlock on Linux,
+  Seatbelt `no-write` on macOS. The worker no longer sees the harness path
+  or the nonce in any command line and runs with `-S`. Same-user code
+  outside the worker is still unconfined; P1-1 is PARTIAL.
 - Round 4 (P1-1): an implementation under test could forge a hidden pass by
   recognising the single `test_gwcanary_<hex>` canary and patching pytest's
   report objects. Python implementations now run in a separate worker

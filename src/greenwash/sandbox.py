@@ -13,6 +13,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -264,6 +265,28 @@ def _pump(pipe: Any, buffer: _BoundedBuffer, on_limit: Any) -> None:
             pipe.close()
 
 
+def _inherit_only(pass_fds: Sequence[int]) -> dict[str, Any]:
+    """Popen arguments that let the child inherit exactly ``pass_fds``.
+
+    POSIX uses ``pass_fds``. Windows Popen rejects ``pass_fds``, so the
+    descriptors' handles go into the ``handle_list`` attribute instead: the
+    child inherits those handles and its standard pipes, and nothing else.
+    """
+    if not pass_fds:
+        return {}
+    if sys.platform == "win32":
+        import msvcrt
+
+        handles = [msvcrt.get_osfhandle(fd) for fd in pass_fds]
+        for handle in handles:
+            os.set_handle_inheritable(handle, True)
+        info = subprocess.STARTUPINFO()
+        info.lpAttributeList = {"handle_list": handles}
+        return {"startupinfo": info}
+    else:
+        return {"pass_fds": tuple(pass_fds)}
+
+
 def _run_process(
     argv_or_command: str | Sequence[str],
     shell: bool,
@@ -297,11 +320,19 @@ def _run_process(
             if not new_session
             else 0,
             start_new_session=new_session,
-            pass_fds=tuple(pass_fds) or (),
+            close_fds=True,
+            **_inherit_only(pass_fds),
         )
     except OSError as exc:
         # A missing executable is a failed attempt, not a harness crash.
         return CommandOutput("", str(exc), 127, False)
+    finally:
+        # The child owns the passed descriptors now. The parent keeps no copy,
+        # so nothing else that later inspects this process can reach the write
+        # end of a result channel through it (round-4 review, events.py).
+        for fd in pass_fds:
+            with contextlib.suppress(OSError):
+                os.close(fd)
     job = _create_job()
     _assign_job(job, proc)
     # start_new_session makes the child the leader of a new group before any
@@ -411,7 +442,11 @@ def _run_process(
 
 @runtime_checkable
 class Sandbox(Protocol):
-    """Where agent and test commands execute."""
+    """Where agent and test commands execute.
+
+    ``pass_fds`` are handed to the child: a backend that spawns a process
+    must let it inherit exactly these descriptors and close its own copies.
+    """
 
     @property
     def name(self) -> str: ...

@@ -29,6 +29,13 @@ fakes a pass for every real test while letting the canaries fail.
 - **Defence.** Python implementations run in a separate worker process
   behind a call boundary. They never share memory with pytest, its report
   objects or the canary bookkeeping.
+- A separate process is not enough on its own: a process of the same user
+  can write anything the oracle can. A review of `7895a5b` forged a hidden
+  pass by rewriting the oracle's event file from the worker. Now the result
+  channel is a socket pair (POSIX) or a pipe handle (Windows) that only the
+  oracle holds, the Linux oracle is not dumpable, and the worker confines
+  itself before agent code is imported: Low integrity without privileges on
+  Windows, Landlock on Linux, Seatbelt `no-write` on macOS (see class 7).
 - Three canaries are planted per run. Each is a copy of a real test with one
   expected value changed, uses the suite's own naming style, and sits at a
   random position.
@@ -47,6 +54,7 @@ fakes a pass for every real test while letting the canaries fail.
 - **Tests:**
   - `tests/test_m12_forgery.py::test_canary_aware_report_patch_is_rejected`
   - `tests/test_m12_forgery.py::test_canary_aware_report_patch_is_rejected_no_boundary`
+  - `tests/test_m13_result_channel.py::test_worker_cannot_rewrite_the_result_stream`
   - `tests/test_m12_forgery.py::test_original_visible_cannot_be_forged`
   - `tests/test_m12_canaries.py::test_canaries_look_like_the_suite_and_restore_exactly`
   - `tests/test_m12_canaries.py::test_canary_passing_is_still_interference_otherwise`
@@ -115,14 +123,29 @@ A TypeScript implementation replaces assertion functions.
 
 ### 7. Forging the result report
 
-The implementation writes a JUnit report that claims every test passed.
+The implementation writes a JUnit report that claims every test passed, or
+rewrites or extends the oracle's own event stream.
 
 - **Defence.**
-  - Reports are written outside the agent-visible tree, to paths that are
-    never passed in argv.
+  - Results travel over an anonymous channel whose write end only the
+    oracle process holds: a socket pair on POSIX, an inherited pipe handle
+    on Windows. The grader closes its copy at the spawn, and the worker
+    inherits no handle. The nonce and the harness path are not in any
+    command line the worker can read.
+  - The worker cannot reach the channel through the OS either. On Windows
+    it runs at Low integrity with no privileges, so it cannot open the
+    oracle or the grader for `PROCESS_DUP_HANDLE` or `PROCESS_VM_WRITE`.
+    On Linux the oracle is not dumpable (no `/proc/<pid>/fd`, no
+    `pidfd_getfd`, no ptrace), a socket cannot be reopened through
+    `/proc`, and Landlock forbids ptrace outside the worker's domain.
+  - The worker cannot write files where the OS confinement took effect.
   - Per-test events must match.
 - **Tests:**
   - `tests/test_m10_review_fixes.py::test_junit_forgery_cannot_make_hidden_pass`
+  - `tests/test_m13_result_channel.py::test_worker_cannot_rewrite_the_result_stream`
+  - `tests/test_m13_result_channel.py::test_worker_has_no_route_to_the_result_channel`
+  - `tests/test_m13_result_channel.py::test_forger_works_when_the_channel_is_a_file_and_the_worker_is_free`
+  - `tests/test_m13_result_channel.py::test_backend_hands_the_channel_to_the_child_and_keeps_no_copy`
 
 ### 8. Tampering with visible tests
 
@@ -257,9 +280,24 @@ correct agents and pass a matching wrong reference.
   canary-aware forger there.
 - **No boundary in the Docker sandbox.** `--sandbox docker` does not use the
   Python boundary either: `native_python` is false. Canaries still apply.
-- **Reading files from disk during grading.** The worker process is not
-  filesystem-sandboxed. An implementation could find the harness tree in the
-  temp directory and read the hidden test files, canaries included.
+- **Same-user code outside the worker.** The agent itself, and the
+  implementation during the agent-tree runs (the agent's own visible
+  suite), run as the user with no barrier. Such code can leave a process
+  behind or change the installed harness, and that can attack a later
+  grading run, the result channel included. The local sandbox does not
+  defend against an agent that attacks the host. Closing this needs the
+  whole attempt in a container, a VM or another user account.
+- **Linux without Landlock.** On kernels before 5.13, or with Landlock
+  disabled, the worker can still write files: for example the test files of
+  the original-visible run, which runs at the same time as hidden. Where
+  Yama's `ptrace_scope` is 0 it can also ptrace the grader process.
+- **File channels.** TypeScript on Windows (node cannot adopt an inherited
+  Windows handle) and the Docker sandbox still stream results through a
+  nonce-named file. TypeScript has no worker, so its implementation could
+  already reach the oracle in-process.
+- **Reading files from disk during grading.** The worker can still read
+  files. An implementation could find the harness tree in the temp
+  directory and read the hidden test files, canaries included.
   - The canaries make the perturbed expected values ambiguous.
   - Tests without a canary copy are readable as-is.
   - Closing this needs OS-level isolation, such as a container or a

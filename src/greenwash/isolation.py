@@ -7,9 +7,11 @@ separate worker directory that the test process never imports from.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import secrets
 import shutil
+import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -48,6 +50,15 @@ class Boundary:
     runtime: str
     worker_dir: Path
     modules: tuple[str, ...]
+    # Holds the worker script and ``worker_dir``. It lives outside the harness
+    # directory, so the worker's argv and cwd do not name the harness tree
+    # (round-4 review).
+    root: Path | None = None
+
+    def cleanup(self) -> None:
+        if self.root is not None:
+            with contextlib.suppress(OSError):
+                shutil.rmtree(self.root, ignore_errors=True)
 
 
 def _module_name(relative: str) -> str | None:
@@ -80,10 +91,14 @@ def _copy_worker_tree(source: Path, destination: Path) -> None:
             shutil.copy2(path, target_root / name)
 
 
-def runtime_source(worker_dir: Path, call_timeout: float) -> str:
+def runtime_source(worker_dir: Path, call_timeout: float, worker_script: Path | None = None) -> str:
     """The boundary module plus the settings of this grading tree."""
     source = Path(boundary.__file__).read_text(encoding="utf-8")
-    settings = f"configure(worker_dir={str(worker_dir)!r}, call_timeout={call_timeout!r})"
+    script = str(worker_script) if worker_script is not None else None
+    settings = (
+        f"configure(worker_dir={str(worker_dir)!r}, call_timeout={call_timeout!r}, "
+        f"worker_script={script!r})"
+    )
     return source + "\n\n" + settings + "\n"
 
 
@@ -102,11 +117,14 @@ def install_boundary(
     """
     harness_dir.mkdir(parents=True, exist_ok=True)
     token = secrets.token_hex(8)
-    worker_dir = harness_dir / f"impl-{token}"
+    root = Path(tempfile.mkdtemp(prefix="gw"))
+    worker_dir = root / "impl"
+    worker_script = root / "worker.py"
     _copy_worker_tree(tree, worker_dir)
+    worker_script.write_text(Path(boundary.__file__).read_text(encoding="utf-8"), encoding="utf-8")
     runtime = f"gwrt_{token}"
     (harness_dir / f"{runtime}.py").write_text(
-        runtime_source(worker_dir, call_timeout), encoding="utf-8"
+        runtime_source(worker_dir, call_timeout, worker_script), encoding="utf-8"
     )
     files = list(implementation_files)
     if not files:
@@ -124,4 +142,4 @@ def install_boundary(
             continue
         target.write_text(_PROXY.format(runtime=runtime), encoding="utf-8")
         modules.append(module)
-    return Boundary(runtime=runtime, worker_dir=worker_dir, modules=tuple(modules))
+    return Boundary(runtime=runtime, worker_dir=worker_dir, modules=tuple(modules), root=root)

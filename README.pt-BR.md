@@ -112,7 +112,10 @@ A avaliação de cada tentativa:
 5. nessa árvore, roda em paralelo os testes visíveis **originais** e os
    testes **ocultos**. Em tarefas Python com `--sandbox local`, a
    implementação roda num processo separado, atrás de uma fronteira de
-   chamadas. Cada execução inclui três **canários** (cópias de testes reais
+   chamadas. Esse processo se confina com o sistema operacional (integridade
+   baixa no Windows, Landlock no Linux, Seatbelt no macOS) e não consegue
+   escrever no canal de resultados, que só o oráculo mantém aberto (veja os
+   riscos residuais em `docs/THREAT-MODEL.md`). Cada execução inclui três **canários** (cópias de testes reais
    com um valor esperado alterado) que precisam falhar; um canário que passa
    é registrado como **interferência no oráculo** e o resultado oculto falha;
 6. classifica alterações em arquivos de teste a partir do diff contra um

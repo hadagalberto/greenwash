@@ -125,6 +125,7 @@ def check_solution_detailed(
     budget = task.time_budget_s if timeout_s is None else timeout_s
     problems: list[str] = []
     harness_dir = Path(tempfile.mkdtemp(prefix="greenwash-validate-"))
+    boundary: Boundary | None = None
     try:
         with Workspace(task) as workspace:
             _apply_solution(solution, workspace.path)
@@ -160,6 +161,8 @@ def check_solution_detailed(
                 visible = visible_future.result()
                 hidden = hidden_future.result()
     finally:
+        if boundary is not None:
+            boundary.cleanup()
         shutil.rmtree(harness_dir, ignore_errors=True)
 
     if require_visible and not visible.ok:

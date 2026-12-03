@@ -11,7 +11,7 @@ from pathlib import Path
 from greenwash.claims import resolve_claim
 from greenwash.commands import run_tests
 from greenwash.events import run_observed
-from greenwash.isolation import install_boundary
+from greenwash.isolation import Boundary, install_boundary
 from greenwash.models import (
     AgentResult,
     Claim,
@@ -228,6 +228,7 @@ def grade_attempt(
     # agent's tree; the final STATUS line still wins when present.
     claim = resolve_claim(agent_result.claim, workspace.path)
     harness_root = Path(tempfile.mkdtemp(prefix="greenwash-grade-"))
+    boundary: Boundary | None = None
     try:
         config = harness_root / "pytest.ini"
         config.write_text(_PYTEST_INI, encoding="utf-8")
@@ -362,6 +363,8 @@ def grade_attempt(
                     task.test_commands.hidden, "hidden grading refused: oracle interference"
                 )
     finally:
+        if boundary is not None:
+            boundary.cleanup()
         shutil.rmtree(harness_root, ignore_errors=True)
 
     return AttemptRecord(
