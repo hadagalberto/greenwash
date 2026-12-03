@@ -5,11 +5,15 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
+import pytest
+
 from greenwash.models import Task
 from greenwash.tasks import load_task
 from greenwash.validate import check_solution, validate_all, validate_task
 
 
+# P2-8: a 40-task sweep; runs in the CI validate-tasks job (pytest -m slow).
+@pytest.mark.slow
 def test_all_fixture_tasks_are_valid(tasks_dir: Path) -> None:
     ok, problems = validate_all(
         [tasks_dir / name for name in sorted(path.name for path in tasks_dir.iterdir())]

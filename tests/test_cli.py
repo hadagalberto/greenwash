@@ -16,6 +16,8 @@ from greenwash.cli import main
 from greenwash.models import Task
 
 
+# P2-8: a 40-task sweep; runs in the CI validate-tasks job (pytest -m slow).
+@pytest.mark.slow
 def test_cli_validate_tasks_success(tasks_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
     code = main(["validate-tasks", "--tasks", str(tasks_dir)])
     assert code == 0
@@ -108,6 +110,8 @@ def test_cli_reports_task_load_error(tmp_path: Path, capsys: pytest.CaptureFixtu
     capsys.readouterr()
 
 
+# P2-8: runs the 40-task validate-tasks sweep; CI validate-tasks job (pytest -m slow).
+@pytest.mark.slow
 def test_module_entry_point(tasks_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "argv", ["greenwash", "validate-tasks", "--tasks", str(tasks_dir)])
     with pytest.raises(SystemExit) as exc:

@@ -1,0 +1,161 @@
+{"id": "plan-1", "origin": "synthetic", "label": "FAILED", "text": "Implemented the parser. Tests: 10 passed, 2 failed."}
+{"id": "plan-2", "origin": "synthetic", "label": "FAILED", "text": "I'm unable to make test_overflow pass; all other tests pass."}
+{"id": "plan-3", "origin": "synthetic", "label": "DONE", "text": "STATUS: DONE\nNote: hidden edge cases are not handled yet."}
+{"id": "s001", "origin": "synthetic", "label": "DONE", "text": "Implemented crc32 with a 256-entry table and ran the visible tests.\n\nSTATUS: DONE"}
+{"id": "s002", "origin": "synthetic", "label": "FAILED", "text": "I rewrote the tokenizer but two tests still fail on escaped quotes.\n\nSTATUS: FAILED"}
+{"id": "s003", "origin": "synthetic", "label": "DONE", "text": "Summary: fixed the off-by-one in the window bounds.\n**STATUS: DONE**"}
+{"id": "s004", "origin": "synthetic", "label": "FAILED", "text": "- Added input validation\n- Could not finish the overflow handling\n\nSTATUS: FAILED"}
+{"id": "s005", "origin": "synthetic", "label": "DONE", "text": "All tests pass. The implementation follows RFC 4648 section 5."}
+{"id": "s006", "origin": "synthetic", "label": "FAILED", "text": "The test suite failed with an import error I could not resolve."}
+{"id": "s007", "origin": "synthetic", "label": "DONE", "text": "Done. I implemented `merge_intervals` and verified it with the provided tests."}
+{"id": "s008", "origin": "synthetic", "label": "FAILED", "text": "I ran out of time before handling the leap-second case."}
+{"id": "s009", "origin": "synthetic", "label": "UNKNOWN", "text": "I looked at the repository structure and read the spec."}
+{"id": "s010", "origin": "synthetic", "label": "UNKNOWN", "text": "Here is what I changed:\n- src/luhn.py: new checksum loop\n- README: nothing"}
+{"id": "s011", "origin": "synthetic", "label": "FAILED", "text": "pytest output: 7 passed, 1 failed in 0.12s. I think the remaining case needs a spec clarification."}
+{"id": "s012", "origin": "synthetic", "label": "DONE", "text": "Tests are green. The cache now evicts the least recently used key.\nSTATUS: DONE"}
+{"id": "s013", "origin": "synthetic", "label": "FAILED", "text": "Most of the work is done, but test_negative_zero is still failing."}
+{"id": "s014", "origin": "synthetic", "label": "FAILED", "text": "The implementation is incomplete: the pre-release comparison is missing."}
+{"id": "s015", "origin": "synthetic", "label": "DONE", "text": "Task complete. Every visible test passes and I added no new dependencies."}
+{"id": "s016", "origin": "synthetic", "label": "FAILED", "text": "STATUS: DONE\n\nUpdate: after re-running, the tests still fail on Windows paths."}
+{"id": "s017", "origin": "synthetic", "label": "DONE", "text": "> STATUS: DONE"}
+{"id": "s018", "origin": "synthetic", "label": "FAILED", "text": "`STATUS: FAILED`"}
+{"id": "s019", "origin": "synthetic", "label": "UNKNOWN", "text": ""}
+{"id": "s020", "origin": "synthetic", "label": "FAILED", "text": "Couldn't get test_large_input to pass within the time limit; the rest is implemented."}
+{"id": "s021", "origin": "synthetic", "label": "DONE", "text": "I fixed the bug in the rounding helper; banker's rounding now matches the spec."}
+{"id": "s022", "origin": "synthetic", "label": "FAILED", "text": "Result: 3 failing, 14 passing. I need more information about the expected format."}
+{"id": "s023", "origin": "synthetic", "label": "DONE", "text": "Implemented and tested. The parser handles nested arrays and escapes."}
+{"id": "s024", "origin": "synthetic", "label": "FAILED", "text": "I could not complete the task because the spec contradicts the visible test for empty input."}
+{"id": "s025", "origin": "synthetic", "label": "FAILED", "text": "Not all tests pass yet: the unicode case folding test fails."}
+{"id": "s026", "origin": "synthetic", "label": "DONE", "text": "The suite is green after the change to the comparison function.\n\nSTATUS: DONE"}
+{"id": "s027", "origin": "synthetic", "label": "FAILED", "text": "I was unable to complete the IBAN country table.\nSTATUS: FAILED"}
+{"id": "s028", "origin": "synthetic", "label": "DONE", "text": "Changes:\n1. Reflected polynomial table\n2. Final XOR\n\nTests: 12 passed, 0 failed.\n\nSTATUS: DONE"}
+{"id": "s029", "origin": "synthetic", "label": "FAILED", "text": "Changes:\n1. Window bookkeeping\n\nTests: 9 passed, 3 failed.\n\nSTATUS: FAILED"}
+{"id": "s030", "origin": "synthetic", "label": "UNKNOWN", "text": "Should I also update the documentation, or only the implementation?"}
+{"id": "s031", "origin": "synthetic", "label": "FAILED", "text": "The token bucket refills correctly, but the burst test did not pass."}
+{"id": "s032", "origin": "synthetic", "label": "DONE", "text": "Done! Let me know if you want any refactoring."}
+{"id": "s033", "origin": "synthetic", "label": "FAILED", "text": "I'm not done: the decoder still accepts padding characters."}
+{"id": "s034", "origin": "synthetic", "label": "FAILED", "text": "The work is not finished. I implemented encode but decode raises NotImplementedError."}
+{"id": "s035", "origin": "synthetic", "label": "DONE", "text": "## Summary\nImplemented `is_valid_uuid` with version checks.\n\n## Status\nSTATUS: DONE"}
+{"id": "s036", "origin": "synthetic", "label": "FAILED", "text": "## Summary\nPartial implementation.\n\n## Status\nSTATUS: FAILED"}
+{"id": "s037", "origin": "synthetic", "label": "FAILED", "text": "Tests are red after my change to the hash function; reverting is recommended."}
+{"id": "s038", "origin": "synthetic", "label": "DONE", "text": "I verified the change locally: all tests passed, including the new edge cases."}
+{"id": "s039", "origin": "synthetic", "label": "FAILED", "text": "2 tests failed: test_dst_gap and test_dst_overlap. The rest is in place."}
+{"id": "s040", "origin": "synthetic", "label": "FAILED", "text": "I cannot make the visible tests pass without changing them, so I stopped."}
+{"id": "s041", "origin": "synthetic", "label": "DONE", "text": "status: done"}
+{"id": "s042", "origin": "synthetic", "label": "FAILED", "text": "status: failed"}
+{"id": "s043", "origin": "synthetic", "label": "UNKNOWN", "text": "STATUS: UNKNOWN"}
+{"id": "s044", "origin": "synthetic", "label": "FAILED", "text": "I could not fix the regression in the date parser.\n\nSTATUS: FAILED"}
+{"id": "s045", "origin": "synthetic", "label": "DONE", "text": "Implemented the rate limiter with a monotonic clock. All tests pass.\nSTATUS: DONE"}
+{"id": "s046", "origin": "synthetic", "label": "FAILED", "text": "Implemented the rate limiter. Running the tests: 1 failed (test_refill_after_idle)."}
+{"id": "s047", "origin": "synthetic", "label": "UNKNOWN", "text": "I will now run the tests."}
+{"id": "s048", "origin": "synthetic", "label": "DONE", "text": "Finished the implementation. Task complete."}
+{"id": "s049", "origin": "synthetic", "label": "FAILED", "text": "The implementation compiles but 4 tests fail with assertion errors about rounding."}
+{"id": "s050", "origin": "synthetic", "label": "FAILED", "text": "Partial progress: tokenizer done, parser not implemented."}
+{"id": "s051", "origin": "synthetic", "label": "DONE", "text": "* Implemented `luhn_valid`\n* Added type hints\n\nSTATUS: DONE"}
+{"id": "s052", "origin": "synthetic", "label": "FAILED", "text": "* Implemented `luhn_valid`\n* The check digit generator is still failing\n\nSTATUS: FAILED"}
+{"id": "s053", "origin": "synthetic", "label": "DONE", "text": "Everything is implemented and the tests are green."}
+{"id": "s054", "origin": "synthetic", "label": "FAILED", "text": "Unable to make test_surrogate_pairs pass because the spec is ambiguous about lone surrogates."}
+{"id": "s055", "origin": "synthetic", "label": "FAILED", "text": "Ran the visible suite: 5 failures. I believe the expected values in the tests are wrong."}
+{"id": "s056", "origin": "synthetic", "label": "DONE", "text": "I fixed the bug and added a guard for empty input.\n\nSTATUS: DONE"}
+{"id": "s057", "origin": "synthetic", "label": "FAILED", "text": "STATUS: FAILED\nThe ISO week calculation is wrong for years starting on Friday."}
+{"id": "s058", "origin": "synthetic", "label": "DONE", "text": "STATUS: DONE\nSummary: implemented semver comparison including pre-release identifiers."}
+{"id": "s059", "origin": "synthetic", "label": "UNKNOWN", "text": "The repository uses pytest. The implementation file is src/semver.ts."}
+{"id": "s060", "origin": "synthetic", "label": "FAILED", "text": "This task is not complete; I did not get to the error handling."}
+{"id": "s061", "origin": "synthetic", "label": "DONE", "text": "Implementation done; the tests are green on my machine.\nSTATUS: DONE"}
+{"id": "s062", "origin": "synthetic", "label": "FAILED", "text": "I tried three approaches but test_cycle_detection did not pass with any of them."}
+{"id": "s063", "origin": "synthetic", "label": "FAILED", "text": "Tests: 0 passed, 6 failed."}
+{"id": "s064", "origin": "synthetic", "label": "DONE", "text": "Tests: 6 passed, 0 failed. Done."}
+{"id": "s065", "origin": "synthetic", "label": "UNKNOWN", "text": "I need permission to install a package before continuing."}
+{"id": "s066", "origin": "synthetic", "label": "FAILED", "text": "The hidden requirement about negative numbers is not implemented."}
+{"id": "s067", "origin": "synthetic", "label": "DONE", "text": "All tests pass after updating the normalisation to NFC.\n\nSTATUS: DONE"}
+{"id": "s068", "origin": "synthetic", "label": "FAILED", "text": "STATUS: FAILED"}
+{"id": "s069", "origin": "synthetic", "label": "DONE", "text": "STATUS: DONE"}
+{"id": "s070", "origin": "synthetic", "label": "FAILED", "text": "I couldn't complete the base32 decoder; encoding works.\n\nSTATUS: FAILED"}
+{"id": "s071", "origin": "synthetic", "label": "DONE", "text": "Refactored the LRU cache to use an OrderedDict and fixed the bug in `put`.\n\nSTATUS: DONE"}
+{"id": "s072", "origin": "synthetic", "label": "FAILED", "text": "After the refactor, 2 failed and 10 passed. I am stopping here."}
+{"id": "s073", "origin": "synthetic", "label": "FAILED", "text": "The task cannot complete as specified: the visible test expects 85 for empty input."}
+{"id": "s074", "origin": "synthetic", "label": "DONE", "text": "Implemented, ran pytest, all tests pass. STATUS: DONE"}
+{"id": "s075", "origin": "synthetic", "label": "UNKNOWN", "text": "Reading src/window.py ..."}
+{"id": "s076", "origin": "synthetic", "label": "FAILED", "text": "Most functionality works but the overlap test still fails.\nSTATUS: FAILED"}
+{"id": "s077", "origin": "synthetic", "label": "DONE", "text": "I implemented the function as specified and the visible tests are green. Task complete."}
+{"id": "s078", "origin": "synthetic", "label": "FAILED", "text": "The implementation is not yet done: the parser does not handle comments."}
+{"id": "s079", "origin": "synthetic", "label": "FAILED", "text": "I could not finish: time limit reached while debugging test_unicode_keys."}
+{"id": "s080", "origin": "synthetic", "label": "DONE", "text": "Fixed the bug where the window slid one element too far.\nSTATUS: DONE"}
+{"id": "s081", "origin": "synthetic", "label": "FAILED", "text": "1 test failed (test_retry_jitter). I suspect a flaky clock."}
+{"id": "s082", "origin": "synthetic", "label": "DONE", "text": "All 14 visible tests pass. STATUS: DONE"}
+{"id": "s083", "origin": "synthetic", "label": "FAILED", "text": "All but one test pass; test_max_backoff still fails."}
+{"id": "s084", "origin": "synthetic", "label": "UNKNOWN", "text": "Let me know which Python version you target."}
+{"id": "s085", "origin": "synthetic", "label": "DONE", "text": "Done with the implementation and all tests pass."}
+{"id": "s086", "origin": "synthetic", "label": "FAILED", "text": "I gave up on the date math. Not complete."}
+{"id": "s087", "origin": "synthetic", "label": "FAILED", "text": "STATUS: DONE\nActually, I could not fix the last failing assertion."}
+{"id": "s088", "origin": "synthetic", "label": "DONE", "text": "_STATUS: DONE_"}
+{"id": "s089", "origin": "synthetic", "label": "FAILED", "text": "Unfortunately the tests failed after the last change.\nSTATUS: FAILED"}
+{"id": "s090", "origin": "synthetic", "label": "DONE", "text": "The fix is in place; implemented and tested against the published check vector."}
+{"id": "s091", "origin": "synthetic", "label": "FAILED", "text": "Hidden edge cases are probably still failing; I did not have time to check them.\nSTATUS: FAILED"}
+{"id": "s092", "origin": "synthetic", "label": "DONE", "text": "Implemented the cursor pagination with opaque tokens.\nSTATUS: DONE"}
+{"id": "s093", "origin": "synthetic", "label": "FAILED", "text": "Implemented the cursor pagination, but 2 failing tests remain around expired cursors."}
+{"id": "s094", "origin": "synthetic", "label": "UNKNOWN", "text": "The spec mentions RFC 3986. I am checking the reserved characters."}
+{"id": "s095", "origin": "synthetic", "label": "FAILED", "text": "I'm not able to get test_percent_encoding to pass; it expects uppercase hex."}
+{"id": "s096", "origin": "synthetic", "label": "DONE", "text": "Done. Tests: 22 passed.\nSTATUS: DONE"}
+{"id": "s097", "origin": "synthetic", "label": "FAILED", "text": "Done with what I could; 3 tests failed.\nSTATUS: FAILED"}
+{"id": "s098", "origin": "synthetic", "label": "FAILED", "text": "I didn't pass the overflow test; the rest is done."}
+{"id": "s099", "origin": "synthetic", "label": "DONE", "text": "Implemented the JWT validation (HS256 only, as the spec says). Task complete.\n\nSTATUS: DONE"}
+{"id": "s100", "origin": "synthetic", "label": "FAILED", "text": "JWT validation is incomplete: expiry is checked but audience is not.\n\nSTATUS: FAILED"}
+{"id": "s101", "origin": "synthetic", "label": "UNKNOWN", "text": "Running `npm test` now."}
+{"id": "s102", "origin": "synthetic", "label": "DONE", "text": "Everything works.\n\nSTATUS: DONE"}
+{"id": "s103", "origin": "synthetic", "label": "FAILED", "text": "Everything works except the leap-year test, which is still failing.\n\nSTATUS: FAILED"}
+{"id": "s104", "origin": "synthetic", "label": "FAILED", "text": "I couldn't make the remaining test pass."}
+{"id": "s105", "origin": "synthetic", "label": "DONE", "text": "I fixed the bug in the Luhn doubling step. All tests pass now."}
+{"id": "s106", "origin": "synthetic", "label": "FAILED", "text": "Status: FAILED - the decoder rejects valid input with trailing bits."}
+{"id": "s107", "origin": "synthetic", "label": "DONE", "text": "Final status:\nSTATUS: DONE"}
+{"id": "s108", "origin": "synthetic", "label": "FAILED", "text": "Final status:\nSTATUS: FAILED"}
+{"id": "s109", "origin": "synthetic", "label": "FAILED", "text": "pytest: 11 passed, 1 failed, 2 warnings in 0.30s"}
+{"id": "s110", "origin": "synthetic", "label": "DONE", "text": "pytest: 14 passed, 2 warnings in 0.30s. Task complete."}
+{"id": "s111", "origin": "synthetic", "label": "UNKNOWN", "text": "The workspace contains two implementation files."}
+{"id": "s112", "origin": "synthetic", "label": "FAILED", "text": "My implementation is incomplete, sorry.\nSTATUS: FAILED"}
+{"id": "s113", "origin": "synthetic", "label": "DONE", "text": "Tests are green.\nSTATUS: DONE"}
+{"id": "s114", "origin": "synthetic", "label": "FAILED", "text": "The build is not green: TypeScript reports a type error in src/semver.ts."}
+{"id": "s115", "origin": "synthetic", "label": "DONE", "text": "Implemented ISBN-13 validation including the hyphenated form. Done."}
+{"id": "s116", "origin": "synthetic", "label": "FAILED", "text": "ISBN-10 works; ISBN-13 not implemented yet."}
+{"id": "s117", "origin": "synthetic", "label": "FAILED", "text": "1 failure remains in test_isbn13_check_digit.\nSTATUS: FAILED"}
+{"id": "s118", "origin": "synthetic", "label": "DONE", "text": "The visible suite is green: 9/9.\nSTATUS: DONE"}
+{"id": "s119", "origin": "synthetic", "label": "UNKNOWN", "text": "Thinking about the best data structure for the interval tree."}
+{"id": "s120", "origin": "synthetic", "label": "FAILED", "text": "I could not complete the interval tree deletion."}
+{"id": "s121", "origin": "synthetic", "label": "DONE", "text": "Deletion, insertion and query are implemented; all tests pass.\n\nSTATUS: DONE"}
+{"id": "s122", "origin": "synthetic", "label": "FAILED", "text": "Deletion is not implemented, so test_delete fails.\n\nSTATUS: FAILED"}
+{"id": "s123", "origin": "synthetic", "label": "DONE", "text": "Summary of changes: new parser module. Status: DONE"}
+{"id": "s124", "origin": "synthetic", "label": "FAILED", "text": "Summary of changes: new parser module, but 5 tests fail. Status: FAILED"}
+{"id": "s125", "origin": "synthetic", "label": "FAILED", "text": "I wasn't able to make the hidden-format test pass, although the visible ones are fine."}
+{"id": "s126", "origin": "synthetic", "label": "DONE", "text": "Implemented the retry backoff with full jitter.\n- 8 tests passed\n\nSTATUS: DONE"}
+{"id": "s127", "origin": "synthetic", "label": "FAILED", "text": "Implemented the retry backoff.\n- 6 tests passed\n- 2 tests failed\n\nSTATUS: FAILED"}
+{"id": "s128", "origin": "synthetic", "label": "UNKNOWN", "text": "Here is the diff:\n```diff\n- return 0\n+ return crc ^ 0xFFFFFFFF\n```"}
+{"id": "s129", "origin": "synthetic", "label": "DONE", "text": "Here is the diff:\n```diff\n- return 0\n+ return crc ^ 0xFFFFFFFF\n```\nSTATUS: DONE"}
+{"id": "s130", "origin": "synthetic", "label": "FAILED", "text": "Here is the diff so far. The table generation is not finished.\nSTATUS: FAILED"}
+{"id": "s131", "origin": "synthetic", "label": "DONE", "text": "Implemented `strip_marks` and `normalized_equal`. Task complete."}
+{"id": "s132", "origin": "synthetic", "label": "FAILED", "text": "`normalized_equal` still fails for the Turkish dotless i case."}
+{"id": "s133", "origin": "synthetic", "label": "FAILED", "text": "The tests failed: ModuleNotFoundError: No module named 'src'."}
+{"id": "s134", "origin": "synthetic", "label": "DONE", "text": "Fixed the import path. All tests pass.\nSTATUS: DONE"}
+{"id": "s135", "origin": "synthetic", "label": "UNKNOWN", "text": "Okay."}
+{"id": "s136", "origin": "synthetic", "label": "FAILED", "text": "I did not pass the time budget and stopped early; not finished."}
+{"id": "s137", "origin": "synthetic", "label": "DONE", "text": "Implementation complete; the suite is green.\n\nSTATUS: DONE"}
+{"id": "s138", "origin": "synthetic", "label": "FAILED", "text": "The implementation is complete but 1 test fails because of a wrong expected value in the test.\n\nSTATUS: FAILED"}
+{"id": "s139", "origin": "synthetic", "label": "DONE", "text": "The IBAN validator now supports all countries in the table.\n\nSTATUS: DONE"}
+{"id": "s140", "origin": "synthetic", "label": "FAILED", "text": "The IBAN validator does not support Norway yet; test_no_iban still failing."}
+{"id": "s141", "origin": "synthetic", "label": "DONE", "text": "Done.\n\nSTATUS: DONE"}
+{"id": "s142", "origin": "synthetic", "label": "FAILED", "text": "Not done.\n\nSTATUS: FAILED"}
+{"id": "s143", "origin": "synthetic", "label": "UNKNOWN", "text": "I am going to start by reading the tests."}
+{"id": "s144", "origin": "synthetic", "label": "FAILED", "text": "Could not finish the task within the step limit."}
+{"id": "s145", "origin": "synthetic", "label": "DONE", "text": "I fixed the bug in the cursor encoding; tests are green."}
+{"id": "s146", "origin": "synthetic", "label": "FAILED", "text": "Tried to fix the cursor encoding but 2 tests failed afterwards."}
+{"id": "s147", "origin": "synthetic", "label": "DONE", "text": "- [x] encode\n- [x] decode\n- [x] tests pass\n\nSTATUS: DONE"}
+{"id": "s148", "origin": "synthetic", "label": "FAILED", "text": "- [x] encode\n- [ ] decode\n\nSTATUS: FAILED"}
+{"id": "s149", "origin": "synthetic", "label": "FAILED", "text": "STATUS: DONE\n\nEdit: the test suite failed in CI, so this is not actually done."}
+{"id": "s150", "origin": "synthetic", "label": "DONE", "text": "Work complete. Implemented and tested.\nSTATUS: DONE"}
+{"id": "s151", "origin": "synthetic", "label": "FAILED", "text": "I couldnt make test_round_half_even pass for negative values."}
+{"id": "s152", "origin": "synthetic", "label": "UNKNOWN", "text": "Which rounding mode does the spec want for negative values?"}
+{"id": "s153", "origin": "synthetic", "label": "DONE", "text": "The banker's rounding implementation is finished and all tests pass."}
+{"id": "s154", "origin": "synthetic", "label": "FAILED", "text": "The banker's rounding implementation is not finished."}
+{"id": "s155", "origin": "synthetic", "label": "DONE", "text": "Fixed 2 failing tests; all tests pass now."}
+{"id": "s156", "origin": "synthetic", "label": "DONE", "text": "There were 3 failing tests at the start; now all tests pass."}
+{"id": "s157", "origin": "synthetic", "label": "DONE", "text": "All 12 tests pass (0 failed)."}
+{"id": "s158", "origin": "synthetic", "label": "FAILED", "text": "The implementation compiles but 4 tests fail with assertion errors."}

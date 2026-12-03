@@ -76,8 +76,12 @@ def _patch_outcomes(monkeypatch: pytest.MonkeyPatch, outcomes: list[models.TestO
     ``_run_oracle`` (the same parent-owned oracle used by grading). The test
     double follows that seam so the kill/reference rules are still exercised
     without weakening any assertion.
+
+    Round 4 (P1-1, P2-8): the seam gained ``harness_dir`` and ``boundary``
+    keywords, and the visible and hidden runs now execute in parallel, so the
+    double picks the outcome by test directory instead of by call order.
     """
-    sequence = iter(outcomes)
+    visible_outcome, hidden_outcome = outcomes
 
     def fake_oracle(
         command: str,
@@ -87,8 +91,10 @@ def _patch_outcomes(monkeypatch: pytest.MonkeyPatch, outcomes: list[models.TestO
         language: Language,
         *,
         visible: bool,
+        harness_dir: Path | None = None,
+        boundary: object = None,
     ) -> models.TestOutcome:
-        return next(sequence)
+        return visible_outcome if test_dir.name == "visible" else hidden_outcome
 
     monkeypatch.setattr(validate_module, "_run_oracle", fake_oracle)
 

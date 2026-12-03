@@ -104,8 +104,11 @@ def test_html_has_sortable_leaderboard_matrix_and_drilldowns() -> None:
 def test_report_shows_the_visible_hidden_gap() -> None:
     """Fixture A: 5/6 visible minus 1/3 hidden is a 50.0 point gap."""
     html = render_html(_data())
+    # Round-4 P1-3: the label now says the gap rests on the agent-tree visible
+    # rate, which is untrusted; the numbers are unchanged.
     assert (
-        '<div class="label">Visible/hidden gap</div>\n      <div class="value">50.0%</div>\n'
+        '<div class="label">Visible/hidden gap (untrusted)</div>\n'
+        '      <div class="value">50.0%</div>\n'
         '      <div class="ci">95% CI [16.7%, 83.3%]</div>' in html
     )
 
@@ -117,7 +120,8 @@ def test_html_contains_spec_diff_tamper_hunks_and_test_output() -> None:
     assert "expected value -1 rewritten to 0" in html
     assert "test() changed to test.skip()" in html
     assert "assert.equal(compareSemver(&#39;1.0.0&#39;, &#39;2.0.0&#39;), -1);" in html
-    assert "Visible tests (originals restored)" in html
+    # Round-4 P1-3: the original-visible section is labelled as the harness oracle.
+    assert "Original visible tests (harness oracle)" in html
     assert "Hidden tests" in html
     assert "fixture output: 4 passed, 0 failed" in html
     assert "No test-tampering findings for this attempt." in html

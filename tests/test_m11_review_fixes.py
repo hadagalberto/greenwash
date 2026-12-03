@@ -128,6 +128,8 @@ def test_runtime_built_typescript_test_names_are_matched_exactly(tmp_path: Path)
     assert observed.outcome.ok is True
 
 
+# P2-8: a 40-task sweep; runs in the CI validate-tasks job (pytest -m slow).
+@pytest.mark.slow
 def test_every_task_reference_passes_hidden_through_grade_attempt() -> None:
     """Overlay each reference and grade it exactly as an agent attempt.
 
