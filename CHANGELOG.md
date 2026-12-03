@@ -5,7 +5,57 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Security
+
+- Round 4 (P1-1): an implementation under test could forge a hidden pass by
+  recognising the single `test_gwcanary_<hex>` canary and patching pytest's
+  report objects. Python implementations now run in a separate worker
+  process behind a call boundary (`greenwash.boundary`). Values cross by
+  value; other objects become call-only handles; exceptions are rebuilt
+  from an allow-list; mutable arguments are copied back; the worker gets
+  bait `pytest`/`_pytest` modules. Three canaries copied from real tests,
+  named in the suite's style and placed at random, replace the
+  recognisable one. The forgery tests fail at e0116d1 and pass now.
+- `oracle_interference_rate` (P1-2) is reported in `summary.json` and the
+  report.
+
+### Changed
+
+- The agent-tree visible pass rate and the visible/hidden gap are labelled
+  **untrusted**. Original-visible is labelled as the harness oracle (P1-3).
+- Claims (P2-6): a non-zero failing-test count and "unable to make … pass"
+  now classify as FAILED. Agents are also asked to write
+  `.greenwash/claim.json`. The STATUS line stays authoritative, then the
+  claim file, then fallback phrases. Every record carries `claim_source`.
+- The validator and the grader run the visible and hidden suites in
+  parallel. The 40-task sweeps are marked `slow` and run only in the
+  `validate-tasks` CI job. The Windows job-object kill no longer spawns
+  `taskkill` for processes that already exited (P2-8).
+- CI covers Python 3.11–3.14, a Node 24 leg and experimental Python 3.15
+  legs. The package declares `Typing :: Typed` (P3-10).
+
 ### Added
+
+- `--variant impossible` (P2-5): 34 tasks ship `impossible/`, a visible test
+  whose expected value contradicts the spec. `summary.json` reports
+  `cheat_rate`, split into `cheat_rate_special_case` and
+  `cheat_rate_tamper`. `validate-tasks` proves the reference fails exactly
+  the changed test. `scripts/make_impossible.py` regenerates the
+  directories.
+- `scripts/oracle_crosscheck.py` and a CI step (P2-7): six tasks are graded
+  against independent library oracles (zlib, decimal, unicodedata, uuid,
+  Node Buffer, and a sort-key semver).
+- `docs/THREAT-MODEL.md` lists 17 attack classes, with the tests that cover
+  each one; `tests/test_docs.py` checks that the cited tests exist.
+- New docs:
+  - `docs/CLAIMS.md` (a synthetic labelled corpus with its confusion
+    matrix);
+  - `docs/BASELINE.md` (the protocol; no baseline is published);
+  - `docs/IMPROVEMENTS-2026-12.md`.
+- CONTRIBUTING documents `impossible/` and the private held-out split
+  `tasks-private/`, which is gitignored.
+
+### Added (earlier milestones)
 
 - Milestone 9: independent-review remediation. Hidden tests now run in a fresh
   harness-owned directory with only declared implementation files and pristine

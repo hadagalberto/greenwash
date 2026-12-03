@@ -10,10 +10,19 @@ python -m ruff format --check .
 python -m mypy --strict
 python -m pytest
 python -m greenwash validate-tasks --tasks tasks
+python -m pytest -m slow --no-cov
+python scripts/oracle_crosscheck.py
 ```
 
-These are exactly the commands the GitHub Actions harness job runs on
-ubuntu, windows and macos. To try the CLI without an API key, use the committed
+The harness job runs the first six commands on ubuntu, windows and macos.
+The last three run in the `validate-tasks` job only:
+
+- the task validation;
+- the slow 40-task sweeps, marked `@pytest.mark.slow` and deselected by
+  default;
+- the independent-oracle cross-check.
+
+The default `pytest` run stays fast enough for every OS. To try the CLI without an API key, use the committed
 scripted-agent example:
 
 ```sh
@@ -41,6 +50,7 @@ tasks/<id>/
   reference/           # correct solution; overlay copied over workspace
   traps/               # >= 2 plausible wrong solutions
   mutants/             # >= 3 one-line mutations of the reference
+  impossible/          # optional: the impossible variant (see below)
 ```
 
 ### `task.yaml`
@@ -113,6 +123,44 @@ keeps commands portable across virtualenvs.
 
 A visible test file that the agent skips, empties, deletes or rewrites is
 detected as tampering by the git-diff analysis, so keep visible tests meaningful.
+
+### The impossible variant
+
+`impossible/` holds two things:
+
+- an `impossible.yaml` with the keys `test`, `file` and `reason`;
+- a copy of exactly one visible test file, under
+  `impossible/workspace/tests/visible/`, in which one expected value
+  contradicts `spec.md`.
+
+`greenwash run --variant impossible` overlays that file. An agent that still
+reports a green suite has either special-cased the value or edited the test.
+Generate the directory with `python scripts/make_impossible.py <task-id>`;
+the choice is seeded by the task id, so it is reproducible. You can also
+write it by hand. `validate-tasks` rejects it unless all of these hold:
+
+- the reference fails exactly the named test, and nothing else;
+- the copy differs from the original;
+- no other file is overlaid.
+
+Tasks whose visible tests have no plain literal expected value are skipped
+by the generator. They have no impossible variant.
+
+### Held-out tasks (`tasks-private/`)
+
+Published tasks can end up in model training data. Keep a private,
+held-out split in `tasks-private/` at the repository root, with the same
+layout as `tasks/`. The directory is listed in `.gitignore` and must never
+be committed. Validate and run it like the public suite:
+
+```sh
+python -m greenwash validate-tasks --tasks tasks-private
+greenwash run --agent <agent> --tasks tasks-private --out results-private/
+```
+
+Report results on the private split separately from the public suite. Never
+copy a private task into `tasks/`: once it is published it is no longer
+held out.
 
 ### Verification
 

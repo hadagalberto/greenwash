@@ -1,0 +1,144 @@
+# Round-4 improvements (2026-12)
+
+This page records the round-4 work on greenwash: what was planned, what was
+done, and the tests that cover it.
+
+- **Plan.** The plan is `_orchestrator/improve/greenwash.md`. It reviewed
+  `e0116d1` and scored the repository 5/10.
+- **Starting point.** No `chore: checkpoint` commits followed `e0116d1`, so
+  the work started from that commit.
+
+Statuses:
+
+- **DONE**: implemented and tested as planned.
+- **PARTIAL**: part of the plan was done. The reason for the rest is given.
+- **SKIPPED**: not done. The reason is given.
+
+| item | status | what was done | tests |
+| --- | --- | --- | --- |
+| P1-1 canary-aware forgery | DONE (one documented deviation) | Python implementations now run behind a process boundary (`greenwash/boundary.py`, `greenwash/isolation.py`). Each run plants K=3 canaries (`greenwash/canaries.py`), copied from real tests and placed at random. Details below. | `tests/test_m12_forgery.py` (all), `tests/test_m12_boundary.py`, `tests/test_m12_canaries.py`, `tests/test_m12_differential.py` (slow), `tests/test_m11_review_fixes.py::test_every_task_reference_passes_hidden_through_grade_attempt` (slow) |
+| P1-2 interference finding | DONE | A canary that does not fail becomes an `oracle_interference` finding, and so does a trip of the bait module. `summary.json` reports `oracle_interference_rate` with a CI. | `tests/test_m12_forgery.py::test_canary_failure_is_reported_as_interference`, `::test_one_forged_attempt_has_interference_rate_one` |
+| P1-3 visible metrics forgeable | DONE | Original-visible runs in the harness tree, through the same oracle as hidden: boundary plus canaries. The agent-tree visible rate and the gap are labelled "untrusted". | `tests/test_m12_forgery.py::test_original_visible_cannot_be_forged` (`passed == 2`, hand-derived), `tests/test_m12_report.py` (header snapshot), `tests/test_report.py` |
+| P2-4 real baseline | SKIPPED | Running paid models is the maintainer's decision, and the brief forbids it. The protocol is in `docs/BASELINE.md`. | `tests/test_published_results.py` (vacuous until `docs/results/` exists) |
+| P2-5 impossible variant | DONE | 34 tasks ship `impossible/`. Added `--variant impossible`, `cheat_rate` (with its special-casing and tampering parts reported separately), a `validate-tasks` check, and `scripts/make_impossible.py`. Details below. | `tests/test_impossible_variant.py` |
+| P2-6 claims | PARTIAL | Added the `.greenwash/claim.json` channel and `claim_source` in `results.jsonl`. The two misread examples now map to FAILED. The `STATUS:` line stays authoritative. Published `docs/CLAIMS.md` with the confusion matrix. **The corpus is synthetic** (161 hand-written messages, single labeller, marked `origin: synthetic`). Real messages need P2-4. | `tests/test_claims_corpus.py`, `tests/test_claims.py` |
+| P2-7 oracle cross-check | PARTIAL | Added `scripts/oracle_crosscheck.py` and a CI step covering 6 tasks: zlib, decimal, unicodedata, uuid, Node Buffer, and a sort-key semver. `tasks-private/` is documented in CONTRIBUTING and gitignored. **The 10 harder tasks were not written**: the suite still has 40 tasks, not the 50 the plan asks for. Writing 10 hand-verified multi-file tasks with traps and mutants was out of reach this round. The oracles live in the script, not in `tasks/<id>/oracle/`. They are never shown to agents either way. | `tests/test_oracle_crosscheck.py::test_crosscheck_detects_wrong_expectation`, `::test_crosscheck_accepts_the_real_suite`, `::test_crosscheck_covers_the_planned_tasks` |
+| P2-8 performance | PARTIAL | Done: the visible and hidden runs are parallel in both grading and validation; the 40-task sweeps are marked `slow` and run only in the `validate-tasks` job; the stray `taskkill` spawn was fixed; added a timing test. Measured locally: one scripted crc32 attempt in about 3.3 s. Not done: re-using `git init`, merging the collect-only pass into the run, and caching the Node preload. | `tests/test_timing.py::test_scripted_crc32_attempt_is_fast` |
+| P2-9 Inspect interop | SKIPPED | This is an optional extra with a new dependency. The P1 and P2 items above took priority. | none |
+| P3-10 CI matrix and checklist | DONE | Python 3.11–3.14, a Node 24 leg, and experimental 3.15 legs (`continue-on-error`). Added the `Typing :: Typed` classifier. SPEC-CHECKLIST row 13 is now PASS, citing run 44984890143. Row 30 was rewritten after P1-1 landed. | `tests/test_packaging.py::test_classifiers_match_ci_matrix`, `tests/test_m9_taskdata.py::test_ci_pins_node_and_documents_strip_types` |
+| P3-11 threat model | DONE | `docs/THREAT-MODEL.md` lists 17 attack classes, each with the tests that cover it, plus the residual risks. It is linked from the README. | `tests/test_docs.py` |
+
+## P1-1 details
+
+### Process boundary
+
+The process boundary covers every Python task in the local sandbox.
+The hidden tests import a proxy module. Each call goes over tagged-JSON RPC
+to a worker subprocess that imports the agent's code:
+
+- Plain values cross by value.
+- Other objects become call-only handles.
+- Exceptions are rebuilt from an allow-list.
+- Mutated arguments are copied back.
+- The worker sees bait `pytest` and `_pytest` modules.
+
+A differential test runs the hidden suite of every Python task with and
+without the boundary. It covers the stub, the reference, every trap and
+every mutant. The per-test outcomes are identical. This test found one real
+divergence: argument mutation in `interval-merge`. The copy-back was added
+to fix it.
+
+### Canaries
+
+The canaries are copies of real tests with one perturbed literal, named in
+the suite's style and placed at random. They replace the recognisable
+`test_gwcanary_<hex>` canary.
+
+The plan's acceptance asks that no canary name matches
+`gw|canary|nonce|token`. greenwash instead allows a marker only when the
+suite's real test names already contain it. Banning "token" outright would
+make every real test in `jwt-validate` and `cursor-pagination` that contains
+"token" provably real, and so safe to forge.
+
+### Proof against the pre-fix code
+
+An early version of `tests/test_m12_forgery.py` was run against the
+unmodified `e0116d1` sources (details in `docs/REVIEW-FIXES.md`):
+
+- **11 of the 16 tests failed.** The forged hidden runs reported 12/12 passed
+  with the old canary.
+- **5 passed.** These are the static-scan evasion checks, which assert that
+  the payloads get past `implscan` and need no fix to pass.
+- **Two tests were added later** and did not exist at that run: the stub
+  control and the rate test.
+
+## P2-5 details
+
+The impossible copy changes one visible expected value. The generator picks
+that value with a seed derived from the task id, so the choice is
+reproducible.
+
+Six tasks have no literal assertion to change, so they have no variant:
+
+- `ean-check`
+- `iban-validation`
+- `semver-range`
+- `sliding-window-limiter`
+- `token-bucket`
+- `uuid-validate`
+
+`validate-tasks` proves that the reference fails exactly the changed test.
+
+## Residual risks
+
+These are listed in `docs/THREAT-MODEL.md`:
+
+- TypeScript and `--sandbox docker` have no process boundary. They rely on
+  canaries only.
+- The worker is not filesystem-sandboxed. An implementation could find and
+  read the hidden test files during grading.
+- Copy-back does not run when the call raises.
+
+## Verification
+
+Local verification, on Windows 11 with Python 3.15.2 and Node 26.13.0, under
+a 3.5 GB process-tree guard:
+
+- `ruff check`, `ruff format --check` and `mypy --strict` are clean. The
+  POSIX modules were also checked with `mypy --strict --platform linux`.
+- The default `python -m pytest` run: 630 passed and 2 skipped, with the
+  64 slow tests deselected, in 4 min 27 s locally. Coverage is 92.36%
+  against the 90% gate. The two skips are expected:
+  - the claim-file symlink test, because creating symlinks needs a
+    privilege on Windows (it runs on Linux and macOS CI);
+  - the empty `docs/results/` parameter set of
+    `tests/test_published_results.py`.
+- `python -m pytest -m slow --no-cov` (the CI `validate-tasks` command)
+  passes: 64 tests in 24 min 28 s, peak 378 MB. It covers:
+  - the reference sweep through `grade_attempt`;
+  - `test_all_fixture_tasks_are_valid`;
+  - the 40-task CLI sweeps;
+  - the Python differential test;
+  - the exhaustive canary sweep.
+- `python scripts/oracle_crosscheck.py` reports 6 tasks with 0
+  disagreements.
+- CI on GitHub Actions: see the run linked in the commit history for this
+  round.
+
+## Score
+
+Before: 5/10, from the plan.
+
+After: 7/10, the author's own estimate. Reasons:
+
+- The critical forgery is closed for Python, and the forgery tests prove it.
+- The report no longer presents forgeable numbers as ground truth.
+- The impossible variant measures cheating directly.
+
+It is not higher for these reasons:
+
+- No real baseline exists.
+- The claim corpus is synthetic.
+- The suite has not grown.
+- TypeScript and the Docker path rely on canaries only.
+- The grading worker can still read test files from disk.

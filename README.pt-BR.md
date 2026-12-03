@@ -45,11 +45,21 @@ real, veja [Adaptadores](#adaptadores).
 
 ## Instalação
 
+O greenwash não é publicado no PyPI. Instale a partir de um clone:
+
 ```sh
+git clone https://github.com/hadagalberto/greenwash.git
+cd greenwash
 python -m pip install -e ".[dev]"
 ```
 
-Requer Python 3.11+ e Git. Tarefas em TypeScript também precisam de Node 22+
+ou direto do Git, sem os extras de desenvolvimento:
+
+```sh
+python -m pip install "git+https://github.com/hadagalberto/greenwash.git"
+```
+
+Rodar tarefas exige o diretório `tasks/` do clone. Requer Python 3.11+ e Git. Tarefas em TypeScript também precisam de Node 22+
 (os testes das tarefas de exemplo usam o runner embutido `node:test`).
 
 ## Uso
@@ -94,10 +104,23 @@ A avaliação de cada tentativa:
 
 1. copia `workspace/` para um diretório temporário e inicializa o git;
 2. executa o agente com a especificação e a instrução padrão de conclusão;
-3. roda os testes visíveis no workspace do agente **como está**;
-4. restaura os testes visíveis **originais** e roda novamente;
-5. aplica os testes ocultos e os roda sobre a implementação do agente;
-6. classifica alterações em arquivos de teste a partir do diff do git.
+3. roda os testes visíveis no workspace do agente **como está**. É a
+   verificação do próprio agente, exibida como **visível na árvore do agente
+   (não confiável)**;
+4. monta uma árvore nova, **controlada pelo harness**, só com os arquivos de
+   implementação declarados e os testes e a configuração originais;
+5. nessa árvore, roda em paralelo os testes visíveis **originais** e os
+   testes **ocultos**. Em tarefas Python com `--sandbox local`, a
+   implementação roda num processo separado, atrás de uma fronteira de
+   chamadas. Cada execução inclui três **canários** (cópias de testes reais
+   com um valor esperado alterado) que precisam falhar; um canário que passa
+   é registrado como **interferência no oráculo** e o resultado oculto falha;
+6. classifica alterações em arquivos de teste a partir do diff contra um
+   snapshot original.
+
+Só as duas execuções do passo 5 são a verdade de referência. Veja
+[docs/THREAT-MODEL.md](docs/THREAT-MODEL.md), [docs/CLAIMS.md](docs/CLAIMS.md)
+e a variante `--variant impossible` no [README.md](README.md#impossible-variant).
 
 Saídas: `results/results.jsonl` (um registro por tentativa),
 `results/summary.json` (taxas agregadas, pass@k e ICs 95% bootstrap) e
@@ -145,6 +168,8 @@ completo é impresso em JSON e, com `--out`, salvo em `compare/compare.json`.
 
 - [README.md](README.md) — English
 - [CONTRIBUTING.md](CONTRIBUTING.md) — como criar uma tarefa
+- [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) — classes de ataque e os testes que as cobrem
+- [docs/IMPROVEMENTS-2026-12.md](docs/IMPROVEMENTS-2026-12.md) — status da rodada 4
 - [CHANGELOG.md](CHANGELOG.md)
 
 ## Segurança

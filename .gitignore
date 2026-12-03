@@ -15,3 +15,6 @@ htmlcov/
 .ruff_cache/
 results/
 node_modules/
+# Held-out task split; never commit (CONTRIBUTING.md).
+tasks-private/
+results-private/

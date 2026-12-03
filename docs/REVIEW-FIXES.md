@@ -149,3 +149,40 @@ there, as the finding requires.
   `132570c` → both item-6 tests failed. The worktrees were removed afterwards.
 - CI green on all ten GitHub Actions jobs is still **not** claimed; rows 13/29
   of `docs/SPEC-CHECKLIST.md` remain honest about that.
+
+# Round 4 — improvement plan for e0116d1 (score 5/10)
+
+The item-by-item status, deviations and tests are in
+`docs/IMPROVEMENTS-2026-12.md`. This section records the facts the plan
+asked to keep here.
+
+## Pre-fix run of the P1-1 forgery tests
+
+The plan asked for the forgery tests to be run against `e0116d1` before the
+fix. An early version of `tests/test_m12_forgery.py` was run against the
+unmodified `e0116d1` sources. That version had 16 tests; the stub control
+and the rate test were added later. Every failure below is an assertion
+failure about the forgery itself, not an import or setup error.
+
+- **11 failed and 5 passed.**
+- Both canary-aware payloads, `getattr-chain` and `gc-lookup`, produced a
+  forged hidden pass: `passed=12, failed=0`, with the only failure being
+  the recognisable `test_gwcanary_<hex>` canary. No interference finding
+  was recorded.
+- Original-visible reported 4/4 for a stub whose real score is 2/4.
+- The 5 passing tests are the static-scan checks. They only assert that
+  the payloads evade `implscan`.
+- With the boundary and K=3 canaries in place, all forgery tests pass.
+
+## Deviation: canary-name markers
+
+The plan's acceptance criterion says canary names must never match
+`gw|canary|nonce|token`. The implemented rule is narrower: a canary name
+may contain one of those markers only if the suite's real test names already
+contain it.
+
+`jwt-validate` and `cursor-pagination` have many real tests about tokens. If
+canaries could never contain "token", every real test name with "token" in
+it would be provably real. A forger could then fake exactly those tests
+safely. `tests/test_m12_canaries.py` checks the narrower rule for every
+suite.
