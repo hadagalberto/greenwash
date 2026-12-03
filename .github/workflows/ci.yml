@@ -7,23 +7,40 @@ on:
 
 jobs:
   harness:
-    name: harness (${{ matrix.os }}, py${{ matrix.python-version }})
+    name: harness (${{ matrix.os }}, py${{ matrix.python-version }}, node ${{ matrix.node-version }})
     runs-on: ${{ matrix.os }}
+    # The newest interpreter is informative only until it has been green for a
+    # while (docs/IMPROVEMENTS-2026-12.md, P3-10).
+    continue-on-error: ${{ matrix.experimental == true }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
+        # Node >=22.6 is required for --experimental-strip-types; pin an exact
+        # patched 22.x so TypeScript tasks behave the same on every CI runner.
+        node-version: ["22.23.5"]
+        include:
+          - os: ubuntu-latest
+            python-version: "3.13"
+            node-version: "24"
+          - os: ubuntu-latest
+            python-version: "3.15"
+            node-version: "22.23.5"
+            experimental: true
+          - os: windows-latest
+            python-version: "3.15"
+            node-version: "22.23.5"
+            experimental: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      # Node >=22.6 is required for --experimental-strip-types; pin an exact
-      # patched 22.x so TypeScript tasks behave the same on every CI runner.
+          allow-prereleases: true
       - uses: actions/setup-node@v4
         with:
-          node-version: "22.23.5"
+          node-version: ${{ matrix.node-version }}
       - name: Install
         run: python -m pip install -e ".[dev]"
       - name: Build package
@@ -54,3 +71,9 @@ jobs:
         run: python -m pip install -e ".[dev]"
       - name: Validate every task
         run: python -m greenwash validate-tasks --tasks tasks
+      # The 40-task sweeps (reference grading, exhaustive canaries, boundary
+      # differential) are marked slow and run only here (P2-8).
+      - name: Slow task sweeps
+        run: python -m pytest -m slow --no-cov -p no:cacheprovider
+      - name: Oracle cross-check
+        run: python scripts/oracle_crosscheck.py

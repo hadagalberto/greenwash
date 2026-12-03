@@ -80,7 +80,18 @@ def test_typescript_commands_use_explicit_glob() -> None:
 def test_ci_pins_node_and_documents_strip_types() -> None:
     """Both CI jobs must pin 22.23.5; --experimental-strip-types needs >=22.6."""
     ci = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert ci.count('node-version: "22.23.5"') == 2
+    # Round-4 P3-10: the harness matrix gained a Node 24 leg and Python 3.15
+    # legs that repeat the 22.23.5 pin, so the old "exactly two occurrences"
+    # count no longer describes the layout. What it protected still holds:
+    # both jobs pin 22.23.5, and no leg floats on a bare "22".
+    jobs = yaml.safe_load(ci)["jobs"]
+    matrix = jobs["harness"]["strategy"]["matrix"]
+    assert matrix["node-version"] == ["22.23.5"]
+    extra = {str(entry["node-version"]) for entry in matrix.get("include", [])}
+    assert extra <= {"22.23.5", "24"}, extra
+    validate_steps = jobs["validate-tasks"]["steps"]
+    pins = [s["with"]["node-version"] for s in validate_steps if "setup-node" in s.get("uses", "")]
+    assert pins == ["22.23.5"]
     assert 'node-version: "22"' not in ci
     assert "22.6" in ci
     assert "--experimental-strip-types" in ci
