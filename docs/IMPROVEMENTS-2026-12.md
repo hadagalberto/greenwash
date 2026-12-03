@@ -197,16 +197,19 @@ Local verification, on Windows 11 with Python 3.15.2 and Node 26.13.0, under
 a 3.5 GB process-tree guard:
 
 - `ruff check`, `ruff format --check` and `mypy --strict` are clean. The
-  POSIX modules were also checked with `mypy --strict --platform linux`.
-- The default `python -m pytest` run: 641 passed and 2 skipped, with the
-  slow tests deselected. Coverage is 92.42%
+  code was also checked with `mypy --strict --platform linux` and
+  `--platform darwin`.
+- The default `python -m pytest` run, after the result-channel fix: 648
+  passed and 2 skipped, with the slow tests deselected. Coverage is 92.74%
   against the 90% gate. The two skips are expected:
   - the claim-file symlink test, because creating symlinks needs a
     privilege on Windows (it runs on Linux and macOS CI);
   - the empty `docs/results/` parameter set of
     `tests/test_published_results.py`.
 - `python -m pytest -m slow --no-cov` (the CI `validate-tasks` command)
-  passes: 64 tests in 24 min 28 s, peak 378 MB. It covers:
+  passes: 64 tests in 24 min 28 s, peak 378 MB. Rerun after the
+  result-channel fix, it passed again: 64 tests in 21 min 55 s, peak
+  375 MB. It covers:
   - the reference sweep through `grade_attempt`;
   - `test_all_fixture_tasks_are_valid`;
   - the 40-task CLI sweeps;
@@ -214,11 +217,13 @@ a 3.5 GB process-tree guard:
   - the exhaustive canary sweep.
 - `python scripts/oracle_crosscheck.py` reports 6 tasks with 0
   disagreements.
-- CI on GitHub Actions: run 47184091220 on `8a04dc2` passed every job:
-  the 15 harness legs (Ubuntu, Windows and macOS on Python 3.11–3.14, a
-  Node 24 leg, and the experimental Python 3.15 legs on Ubuntu and
-  Windows) and `validate-tasks`.
-  <https://github.com/hadagalberto/greenwash/actions/runs/47184091220>
+- CI on GitHub Actions: run 47195893813 on `8e4a0c4` (the result-channel
+  fix) passed every job: the 15 harness legs (Ubuntu, Windows and macOS on
+  Python 3.11–3.14, a Node 24 leg, and the experimental Python 3.15 legs
+  on Ubuntu and Windows) and `validate-tasks`. On macOS the probe test
+  confirmed the Seatbelt confinement.
+  <https://github.com/hadagalberto/greenwash/actions/runs/47195893813>
+  The canary fix before it was green in run 47184091220.
 
 ## Score
 
