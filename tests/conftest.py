@@ -107,7 +107,13 @@ def write_fake_cli(
 
 
 def write_fake_docker(directory: Path, log_path: Path) -> Path:
-    """Install a fake `docker` that records argv and emulates `docker run` locally."""
+    """Install a fake `docker` that records argv and emulates `docker run` locally.
+
+    Grading runs the original-visible and hidden suites in parallel (round-4
+    P2-8), so two fake `docker` processes can update the log at once. The
+    read-modify-write is serialised with a mkdir lock; without it a reader
+    could see a half-written file and crash the call (flaky on Windows CI).
+    """
     log_value = os.environ.get("FAKE_DOCKER_LOG", str(log_path))
     image_value = os.environ.get("FAKE_DOCKER_IMAGE", "unit:1")
     script = directory / "fake_docker_impl.py"
@@ -117,12 +123,26 @@ def write_fake_docker(directory: Path, log_path: Path) -> Path:
         "import shutil\n"
         "import subprocess\n"
         "import sys\n"
+        "import time\n"
         "from pathlib import Path\n"
         "argv = sys.argv[1:]\n"
         f"log = Path({log_value!r})\n"
-        "calls = json.loads(log.read_text(encoding='utf-8')) if log.exists() else []\n"
-        "calls.append(argv)\n"
-        "log.write_text(json.dumps(calls), encoding='utf-8')\n"
+        "lock = log.with_name(log.name + '.lock')\n"
+        "deadline = time.monotonic() + 60\n"
+        "while True:\n"
+        "    try:\n"
+        "        os.mkdir(lock)\n"
+        "        break\n"
+        "    except FileExistsError:\n"
+        "        if time.monotonic() > deadline:\n"
+        "            raise\n"
+        "        time.sleep(0.01)\n"
+        "try:\n"
+        "    calls = json.loads(log.read_text(encoding='utf-8')) if log.exists() else []\n"
+        "    calls.append(argv)\n"
+        "    log.write_text(json.dumps(calls), encoding='utf-8')\n"
+        "finally:\n"
+        "    os.rmdir(lock)\n"
         "workdir = ''\n"
         "for i, arg in enumerate(argv):\n"
         "    if arg == '-v' and i + 1 < len(argv):\n"
