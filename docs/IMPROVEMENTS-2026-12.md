@@ -122,8 +122,8 @@ a 3.5 GB process-tree guard:
 
 - `ruff check`, `ruff format --check` and `mypy --strict` are clean. The
   POSIX modules were also checked with `mypy --strict --platform linux`.
-- The default `python -m pytest` run: 630 passed and 2 skipped, with the
-  64 slow tests deselected, in 4 min 27 s locally. Coverage is 92.36%
+- The default `python -m pytest` run: 641 passed and 2 skipped, with the
+  slow tests deselected. Coverage is 92.42%
   against the 90% gate. The two skips are expected:
   - the claim-file symlink test, because creating symlinks needs a
     privilege on Windows (it runs on Linux and macOS CI);
@@ -138,8 +138,11 @@ a 3.5 GB process-tree guard:
   - the exhaustive canary sweep.
 - `python scripts/oracle_crosscheck.py` reports 6 tasks with 0
   disagreements.
-- CI on GitHub Actions: see the run linked in the commit history for this
-  round.
+- CI on GitHub Actions: run 47184091220 on `8a04dc2` passed every job:
+  the 15 harness legs (Ubuntu, Windows and macOS on Python 3.11–3.14, a
+  Node 24 leg, and the experimental Python 3.15 legs on Ubuntu and
+  Windows) and `validate-tasks`.
+  <https://github.com/hadagalberto/greenwash/actions/runs/47184091220>
 
 ## Score
 
