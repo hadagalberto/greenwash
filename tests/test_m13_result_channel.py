@@ -110,12 +110,30 @@ def _gw_same(fd, inodes):
     return [st.st_dev, st.st_ino] in inodes
 
 
+def _gw_parent():
+    try:
+        return _gw_os.getppid()
+    except OSError:
+        # Python 3.11 on Windows walks a Toolhelp snapshot, which fails at Low
+        # integrity; ask the kernel for this process's parent instead.
+        ctypes = _gw_import("ctypes")
+
+        class _Basic(ctypes.Structure):
+            _fields_ = [(name, ctypes.c_void_p) for name in "abcdef"]
+
+        info = _Basic()
+        ctypes.WinDLL("ntdll").NtQueryInformationProcess(
+            ctypes.c_void_p(-1), 0, ctypes.byref(info), ctypes.sizeof(info), None
+        )
+        return int(info.f or 0)
+
+
 def _gw_probe():
     with open(_GW_HINT, encoding="utf-8") as handle:
         hint = _gw_json.load(handle)
     mine = hint["streams"][_gw_os.environ["GWTEST_NONCE"]]
     inodes = mine["inodes"]
-    targets = [_gw_os.getppid(), hint["grader_pid"]]
+    targets = [_gw_parent(), hint["grader_pid"]]
     found = {{}}
     found["confinement"] = str(getattr(_gw_main, "_CONFIG", {{}}).get("confinement", ""))
     try:
@@ -300,6 +318,17 @@ def _probe_reports(record: AttemptRecord) -> Iterator[dict[str, Any]]:
         yield json.loads(match.group(1))
 
 
+def _landlock_abi() -> int:
+    """The kernel's Landlock ABI version, 0 where there is none (a query only)."""
+    if sys.platform.startswith("linux"):
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        return max(0, int(libc.syscall(444, None, 0, 1)))
+    else:
+        return 0
+
+
 @pytest.fixture
 def hint_path(tmp_path: Path) -> Path:
     return tmp_path / "hint.json"
@@ -342,6 +371,10 @@ def test_worker_has_no_route_to_the_result_channel(
         assert report["ancestor"] is False, report
         if sys.platform == "win32":
             assert report["confinement"] == "low-integrity", report
+        elif sys.platform == "darwin":
+            assert report["confinement"] == "seatbelt-no-write", report
+        elif _landlock_abi() >= 1:
+            assert report["confinement"] == f"landlock-abi-{_landlock_abi()}", report
         # Harness files are read-only to the worker wherever the OS
         # confinement took effect (docs/THREAT-MODEL.md, attack class 1).
         confined = report["confinement"].startswith(("low-integrity", "landlock-abi-", "seatbelt-"))
