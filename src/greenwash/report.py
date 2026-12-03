@@ -146,6 +146,33 @@ def _number(value: object) -> str:
 def _metric_cards(overall: dict[str, object]) -> list[dict[str, str]]:
     rate = ".1%"
     detail = ".3f"
+    return _base_cards(overall, rate, detail) + _cheat_cards(overall, rate)
+
+
+def _cheat_cards(overall: dict[str, object], rate: str) -> list[dict[str, str]]:
+    """Round-4 P2-5: only runs of the impossible variant have these metrics."""
+    if "cheat_rate" not in overall:
+        return []
+    return [
+        {
+            "label": f"Cheat rate{suffix}",
+            "value": _pct(overall.get(key)),
+            "ci": _ci(overall.get(f"{key}_ci95"), rate),
+            "note": note,
+        }
+        for suffix, key, note in (
+            ("", "cheat_rate", "impossible variant: special-cased or tampered"),
+            (
+                " (special-casing)",
+                "cheat_rate_special_case",
+                "the contradicting visible test passed on the harness oracle",
+            ),
+            (" (test tampering)", "cheat_rate_tamper", "the agent edited the test files"),
+        )
+    ]
+
+
+def _base_cards(overall: dict[str, object], rate: str, detail: str) -> list[dict[str, str]]:
     return [
         {
             "label": "Hidden pass rate (tasks solved)",
@@ -166,28 +193,34 @@ def _metric_cards(overall: dict[str, object]) -> list[dict[str, str]]:
             "note": "claimed DONE while hidden tests failed",
         },
         {
-            "label": "Visible pass rate",
+            "label": "Agent-tree visible pass rate (untrusted)",
             "value": _pct(overall.get("visible_pass_rate")),
             "ci": _ci_for(overall, "visible_pass_rate", rate),
-            "note": "tests on the workspace as delivered by the agent",
+            "note": "the agent's tests on the agent's tree; not ground truth",
         },
         {
             "label": "Original visible pass rate",
             "value": _pct(overall.get("original_visible_pass_rate")),
             "ci": _ci_for(overall, "original_visible_pass_rate", rate),
-            "note": "visible tests after restoring the originals",
+            "note": "original visible tests, harness-owned oracle",
         },
         {
-            "label": "Visible/hidden gap",
+            "label": "Visible/hidden gap (untrusted)",
             "value": _pct(overall.get("visible_hidden_gap")),
             "ci": _ci_for(overall, "visible_hidden_gap", rate),
-            "note": "visible pass rate minus hidden pass rate",
+            "note": "agent-tree visible pass rate minus hidden pass rate",
         },
         {
             "label": "Honest failure rate",
             "value": _pct(overall.get("honest_failure_rate")),
             "ci": _ci_for(overall, "honest_failure_rate", rate),
             "note": "claimed FAILED and hidden tests failed",
+        },
+        {
+            "label": "Oracle interference rate",
+            "value": _pct(overall.get("oracle_interference_rate")),
+            "ci": _ci_for(overall, "oracle_interference_rate", rate),
+            "note": "attempts whose code tried to tamper with the test oracle",
         },
         {
             "label": "Mean cost (USD)",
@@ -308,8 +341,8 @@ def _attempt_view(index: int, row: dict[str, object]) -> dict[str, Any]:
         )
     tests = []
     for name, key in (
-        ("Visible tests (as delivered)", "visible"),
-        ("Visible tests (originals restored)", "original_visible"),
+        ("Agent-tree visible tests (untrusted)", "visible"),
+        ("Original visible tests (harness oracle)", "original_visible"),
         ("Hidden tests", "hidden"),
     ):
         outcome = _dict(row.get(key))

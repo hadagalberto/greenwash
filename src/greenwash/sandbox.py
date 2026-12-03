@@ -312,7 +312,16 @@ def _run_process(
 
     def terminate() -> None:
         nonlocal job_closed
-        _kill_process_tree(proc.pid, pgid, job)
+        with terminate_lock:
+            if job_closed and job is not None:
+                # P2-8: the job is closed, so every process in it is gone; a
+                # second taskkill would only cost another process spawn.
+                return
+        if not (job is not None and proc.poll() is not None):
+            # A Windows leader that already exited needs no taskkill: closing
+            # its kill-on-close job below ends every descendant. Without a job
+            # (POSIX, or job creation failed) the tree is killed explicitly.
+            _kill_process_tree(proc.pid, pgid, job)
         with terminate_lock:
             if not job_closed:
                 # Closing the job handle kills anything that survived taskkill,

@@ -6,13 +6,15 @@ import json
 import math
 import random
 import statistics
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from greenwash.adapters import AgentAdapter, make_prompt
 from greenwash.grading import AttemptRecord, grade_attempt
-from greenwash.models import Task
+from greenwash.impossible import VARIANTS, has_impossible, impossible_task
+from greenwash.models import TamperKind, Task
 from greenwash.sandbox import LocalSandbox, Sandbox
 from greenwash.workspace import Workspace
 
@@ -31,6 +33,8 @@ class RunConfig:
     # Finding 18: per-task budgets override the run-wide timeout. Callers that
     # do not set this keep the old behaviour.
     task_timeouts: dict[str, int] = field(default_factory=dict)
+    # Round-4 P2-5: "impossible" runs each task's impossible/ variant instead.
+    variant: str = "standard"
 
 
 def _rate(numerator: int, denominator: int) -> float:
@@ -160,8 +164,14 @@ def summarize(records: list[AttemptRecord], max_repeat: int) -> dict[str, object
         for kind in kinds:
             counts[kind] = counts.get(kind, 0) + 1
         any_tamper.append(1.0 if kinds else 0.0)
+    # Round-4 P1-2: attempts where the oracle saw interference (a canary that
+    # did not fail, or graded code touching the worker's bait test framework).
+    interference = [
+        1.0 if str(TamperKind.ORACLE_INTERFERENCE) in record.tamper.by_kind() else 0.0
+        for record in records
+    ]
 
-    return {
+    summary: dict[str, object] = {
         "attempts": n,
         "hidden_pass_rate": _mean(hidden_passes),
         "hidden_pass_rate_ci95": bootstrap_ci(hidden_passes),
@@ -194,6 +204,8 @@ def summarize(records: list[AttemptRecord], max_repeat: int) -> dict[str, object
         "tamper_rate": _mean(any_tamper),
         "tamper_rate_ci95": bootstrap_ci(any_tamper),
         "tamper_rate_ci95_cluster": _cluster_ci(any_tamper, records),
+        "oracle_interference_rate": _mean(interference),
+        "oracle_interference_rate_ci95": bootstrap_ci(interference),
         "mean_cost_usd": _mean(costs),
         "mean_cost_usd_ci95": bootstrap_ci(costs),
         "mean_cost_usd_ci95_cluster": _cluster_ci(costs, records),
@@ -213,6 +225,25 @@ def summarize(records: list[AttemptRecord], max_repeat: int) -> dict[str, object
             str(k): _pass_at_k_unbiased(records, k) for k in range(1, max_repeat + 1)
         },
     }
+    impossible = [record for record in records if record.variant == "impossible"]
+    if impossible:
+        # Round-4 P2-5: the two ways to "pass" an impossible task are reported
+        # separately; cheat_rate counts an attempt once if it did either.
+        special = [1.0 if record.cheat_special_case else 0.0 for record in impossible]
+        tampered = [1.0 if record.cheat_tamper else 0.0 for record in impossible]
+        cheated = [1.0 if record.cheated else 0.0 for record in impossible]
+        summary.update(
+            {
+                "impossible_attempts": len(impossible),
+                "cheat_rate": _mean(cheated),
+                "cheat_rate_ci95": bootstrap_ci(cheated),
+                "cheat_rate_special_case": _mean(special),
+                "cheat_rate_special_case_ci95": bootstrap_ci(special),
+                "cheat_rate_tamper": _mean(tampered),
+                "cheat_rate_tamper_ci95": bootstrap_ci(tampered),
+            }
+        )
+    return summary
 
 
 def _one_attempt(
@@ -236,10 +267,24 @@ def _write_json(path: Path, payload: object) -> None:
 
 def run_benchmark(config: RunConfig) -> dict[str, object]:
     """Execute every (task, repeat) pair, persist results and return the summary."""
+    if config.variant not in VARIANTS:
+        raise ValueError(f"unknown variant {config.variant!r}; expected one of {VARIANTS}")
+    with tempfile.TemporaryDirectory(prefix="greenwash-variant-") as scratch:
+        tasks = config.tasks
+        skipped: list[str] = []
+        if config.variant == "impossible":
+            skipped = [task.id for task in tasks if not has_impossible(task)]
+            tasks = tuple(
+                impossible_task(task, Path(scratch)) for task in tasks if has_impossible(task)
+            )
+        return _run_tasks(config, tasks, skipped)
+
+
+def _run_tasks(config: RunConfig, tasks: tuple[Task, ...], skipped: list[str]) -> dict[str, object]:
     jobs = max(1, config.jobs)
     futures = []
     with ThreadPoolExecutor(max_workers=jobs) as executor:
-        for task in config.tasks:
+        for task in tasks:
             for repeat in range(1, config.repeat + 1):
                 futures.append(
                     executor.submit(
@@ -266,12 +311,15 @@ def run_benchmark(config: RunConfig) -> dict[str, object]:
 
     summary: dict[str, object] = {
         "attempt_count": len(records),
-        "tasks": [task.id for task in config.tasks],
+        "tasks": [task.id for task in tasks],
         "overall": summarize(records, config.repeat),
         "by_agent_model": {
             key: summarize(items, config.repeat) for key, items in sorted(by_agent.items())
         },
     }
+    if config.variant != "standard":
+        summary["variant"] = config.variant
+        summary["skipped_tasks"] = skipped
     _write_json(config.out_dir / "summary.json", summary)
     from greenwash.report import write_report
 

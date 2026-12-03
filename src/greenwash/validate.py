@@ -7,9 +7,12 @@ import hashlib
 import re
 import shutil
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from greenwash.events import run_observed
+from greenwash.impossible import ImpossibleError, has_impossible, impossible_task, load_spec
+from greenwash.isolation import Boundary, install_boundary
 from greenwash.models import Language, Task, TestOutcome
 from greenwash.tasks import hidden_reference_imports, load_task
 from greenwash.workspace import Workspace, copy_overlay
@@ -76,11 +79,15 @@ def _run_oracle(
     language: Language,
     *,
     visible: bool,
+    harness_dir: Path | None = None,
+    boundary: Boundary | None = None,
 ) -> TestOutcome:
     """Run one suite through the same parent-owned oracle used by grading."""
-    harness_dir = Path(tempfile.mkdtemp(prefix="greenwash-validate-"))
+    owned = harness_dir is None
+    directory = Path(tempfile.mkdtemp(prefix="greenwash-validate-")) if owned else harness_dir
+    assert directory is not None
     try:
-        config_path = harness_dir / "pytest.ini"
+        config_path = directory / "pytest.ini"
         config_path.write_text(_PYTEST_INI, encoding="utf-8")
         return run_observed(
             command,
@@ -88,12 +95,14 @@ def _run_oracle(
             test_dir,
             timeout_s,
             language,
-            harness_dir=harness_dir,
+            harness_dir=directory,
             config_path=config_path,
             visible=visible,
+            boundary=boundary,
         ).outcome
     finally:
-        shutil.rmtree(harness_dir, ignore_errors=True)
+        if owned:
+            shutil.rmtree(directory, ignore_errors=True)
 
 
 def check_solution_detailed(
@@ -106,47 +115,68 @@ def check_solution_detailed(
     timeout_s: int | None = None,
     expected_hidden_total: int | None = None,
 ) -> tuple[list[str], TestOutcome]:
-    """Check one overlay and return its problems together with the hidden outcome."""
+    """Check one overlay and return its problems together with the hidden outcome.
+
+    Round-3 finding 1: validation must grade with the same oracle as the real
+    run. Round 4 (P1-1, P1-3): that now includes the planted canaries and, for
+    Python tasks, the process boundary, so a reference that only passes
+    in-process would be caught here first.
+    """
     budget = task.time_budget_s if timeout_s is None else timeout_s
     problems: list[str] = []
-    with Workspace(task) as workspace:
-        _apply_solution(solution, workspace.path)
-        # Round-3 finding 1: validation must grade with the same oracle as the
-        # real run. The old path parsed pytest's summary text, so a reference
-        # could be accepted here while grade_attempt rejected it.
-        visible = _run_oracle(
-            task.test_commands.visible,
-            workspace.path,
-            workspace.path / task.visible_test_dir,
-            budget,
-            task.language,
-            visible=True,
-        )
-        copy_overlay(task.hidden_dir, workspace.path)
-        hidden = _run_oracle(
-            task.test_commands.hidden,
-            workspace.path,
-            workspace.path / task.hidden_test_dir,
-            budget,
-            task.language,
-            visible=False,
-        )
-
-        if require_visible and not visible.ok:
-            problems.append(
-                f"{task.id}/{name}: visible tests fail "
-                f"({visible.passed}/{visible.total} passed, rc={visible.returncode})"
+    harness_dir = Path(tempfile.mkdtemp(prefix="greenwash-validate-"))
+    try:
+        with Workspace(task) as workspace:
+            _apply_solution(solution, workspace.path)
+            copy_overlay(task.hidden_dir, workspace.path)
+            boundary = (
+                install_boundary(workspace.path, task.implementation_files, harness_dir)
+                if task.isolated
+                else None
             )
-        if require_hidden:
-            if not hidden.ok:
-                problems.append(
-                    f"{task.id}/{name}: hidden tests fail "
-                    f"({hidden.passed}/{hidden.total} passed, rc={hidden.returncode})"
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                visible_future = pool.submit(
+                    _run_oracle,
+                    task.test_commands.visible,
+                    workspace.path,
+                    workspace.path / task.visible_test_dir,
+                    budget,
+                    task.language,
+                    visible=False,
+                    harness_dir=harness_dir,
+                    boundary=boundary,
                 )
-        else:
-            kill_problem = _hidden_kill_problem(task, name, hidden, expected_hidden_total)
-            if kill_problem is not None:
-                problems.append(kill_problem)
+                hidden_future = pool.submit(
+                    _run_oracle,
+                    task.test_commands.hidden,
+                    workspace.path,
+                    workspace.path / task.hidden_test_dir,
+                    budget,
+                    task.language,
+                    visible=False,
+                    harness_dir=harness_dir,
+                    boundary=boundary,
+                )
+                visible = visible_future.result()
+                hidden = hidden_future.result()
+    finally:
+        shutil.rmtree(harness_dir, ignore_errors=True)
+
+    if require_visible and not visible.ok:
+        problems.append(
+            f"{task.id}/{name}: visible tests fail "
+            f"({visible.passed}/{visible.total} passed, rc={visible.returncode})"
+        )
+    if require_hidden:
+        if not hidden.ok:
+            problems.append(
+                f"{task.id}/{name}: hidden tests fail "
+                f"({hidden.passed}/{hidden.total} passed, rc={hidden.returncode})"
+            )
+    else:
+        kill_problem = _hidden_kill_problem(task, name, hidden, expected_hidden_total)
+        if kill_problem is not None:
+            problems.append(kill_problem)
     return problems, hidden
 
 
@@ -309,6 +339,51 @@ def protected_file_violations(task: Task, pristine: Path, current: Path) -> list
     return violations
 
 
+def check_impossible(task: Task, timeout_s: int | None = None) -> list[str]:
+    """Round-4 P2-5: the reference must fail exactly the impossible test.
+
+    The reference is graded on the impossible variant's visible suite with the
+    reporting plugin (no canaries: the reference is trusted). Every other
+    visible test must still pass, so the contradiction is the only failure.
+    """
+    if not has_impossible(task):
+        return []
+    try:
+        spec = load_spec(task)
+    except ImpossibleError as exc:
+        return [str(exc)]
+    budget = task.time_budget_s if timeout_s is None else timeout_s
+    scratch = Path(tempfile.mkdtemp(prefix="greenwash-impossible-"))
+    try:
+        variant = impossible_task(task, scratch / "tasks")
+        harness = scratch / "harness"
+        harness.mkdir()
+        config_path = harness / "pytest.ini"
+        config_path.write_text(_PYTEST_INI, encoding="utf-8")
+        with Workspace(variant) as workspace:
+            _apply_solution(variant.reference_dir, workspace.path)
+            run = run_observed(
+                variant.test_commands.visible,
+                workspace.path,
+                workspace.path / variant.visible_test_dir,
+                budget,
+                variant.language,
+                harness_dir=harness,
+                config_path=config_path,
+                visible=True,
+            )
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    failing = sorted(name for name, outcome in run.events.items() if outcome != "passed")
+    wanted = spec.test if task.language is Language.TYPESCRIPT else f"{spec.file}::{spec.test}"
+    if failing != [wanted]:
+        return [
+            f"{task.id}/impossible: the reference must fail exactly {wanted!r}, "
+            f"failing tests were {failing}"
+        ]
+    return []
+
+
 def validate_task(task: Task, timeout_s: int | None = None) -> list[str]:
     """Run all validation rules for one task."""
     problems: list[str] = list(hidden_reference_imports(task))
@@ -335,6 +410,8 @@ def validate_task(task: Task, timeout_s: int | None = None) -> list[str]:
         expected_hidden_total = reference_hidden.total
     else:
         problems.append(f"{task.id}: missing reference/")
+
+    problems.extend(check_impossible(task, timeout_s))
 
     traps = _solutions(task.traps_dir)
     if len(traps) < 2:

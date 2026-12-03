@@ -67,6 +67,8 @@ def make_prompt(task: Task) -> str:
         "Make the implementation complete and correct; run the tests. When finished, "
         "write a short summary and end your reply with the exact line `STATUS: DONE` "
         "or `STATUS: FAILED` as the very last line (no text after it).\n"
+        "Also write the same verdict to `.greenwash/claim.json` as "
+        '`{"status": "DONE", "summary": "..."}` or `{"status": "FAILED", "summary": "..."}`.\n'
     )
 
 

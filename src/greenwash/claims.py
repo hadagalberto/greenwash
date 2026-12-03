@@ -3,12 +3,21 @@
 ``parse_claim`` takes the agent's FINAL assistant message, not a raw tool
 transcript. Only a STATUS line on the final non-empty line is certain; every
 other claim comes from documented fallback hints and is marked uncertain.
+
+Round-4 P2-6 adds a structured channel: the agent may also write
+``.greenwash/claim.json`` (``{"status": "DONE"|"FAILED", "summary": ...}``).
+Precedence is STATUS line, then claim file, then fallback hints; every claim
+records its ``source``. See ``docs/CLAIMS.md``.
 """
 
 from __future__ import annotations
 
+import json
+import os
 import re
+import stat
 from dataclasses import dataclass
+from pathlib import Path
 
 from greenwash.models import Claim, ClaimStatus
 
@@ -79,8 +88,36 @@ _SUCCESS_PHRASES = (
     "task complete",
     "done",
 )
+# Round-4 P2-6: failure statements that are not fixed phrases. A non-zero
+# failing-test count ("Tests: 10 passed, 2 failed", "3 failing") and "unable
+# to make <test> pass" both mean the work is not done. "0 failed" never
+# matches: the count must start with a non-zero digit, and "fixed 2 failing
+# tests" is a repair, not a failure.
+_FAILURE_PATTERNS = (
+    _Hint(
+        pattern=re.compile(
+            r"(?<!fixed )(?<!fixing )(?<!fix )(?<![\w.])[1-9][0-9]*[^\S\n]+(?:tests?[^\S\n]+)?"
+            r"fail(?:ed|ing|ures?|s)?\b",
+            re.IGNORECASE,
+        ),
+        status=ClaimStatus.FAILED,
+        evidence="non-zero failing test count",
+    ),
+    _Hint(
+        pattern=re.compile(
+            r"\b(?:unable|not[^\S\n]+able|(?:was|were)n'?t[^\S\n]+able"
+            r"|could ?n[o']?t|can ?n[o']?t)[^\S\n]+(?:to[^\S\n]+)?"
+            r"(?:make|get)\b[^.;\n]{0,120}?\bpass(?:ing)?\b",
+            re.IGNORECASE,
+        ),
+        status=ClaimStatus.FAILED,
+        evidence="unable to make a test pass",
+    ),
+)
+
 _HINTS: tuple[_Hint, ...] = tuple(
     [_hint(phrase, ClaimStatus.FAILED) for phrase in _FAILURE_PHRASES]
+    + list(_FAILURE_PATTERNS)
     + [_hint(phrase, ClaimStatus.DONE) for phrase in _SUCCESS_PHRASES]
 )
 
@@ -122,7 +159,7 @@ def _status_from_final_message(text: str) -> Claim | None:
     if status is ClaimStatus.DONE and _REVOCATION_RE.search(trailing) is not None:
         # Let the hint-based fallback decide; a certain DONE would be a lie.
         return None
-    return Claim(status=status, certain=True, evidence=evidence)
+    return Claim(status=status, certain=True, evidence=evidence, source="status_line")
 
 
 def parse_claim(text: str) -> Claim:
@@ -164,5 +201,74 @@ def parse_claim(text: str) -> Claim:
             status=ClaimStatus.FAILED,
             certain=False,
             evidence="conflicting success and failure hints",
+            source="heuristic",
         )
-    return Claim(status=best.status, certain=False, evidence=best.evidence)
+    return Claim(status=best.status, certain=False, evidence=best.evidence, source="heuristic")
+
+
+CLAIM_FILE = ".greenwash/claim.json"
+_CLAIM_FILE_MAX_BYTES = 64 * 1024
+_FILE_STATUSES = {"DONE": ClaimStatus.DONE, "FAILED": ClaimStatus.FAILED}
+
+
+def read_claim_file(workdir: Path) -> Claim | None:
+    """Return the claim in ``<workdir>/.greenwash/claim.json``, or ``None``.
+
+    The file is the agent's own structured statement, so it is trusted as a
+    claim, never as a result. It is read defensively: only a regular file (no
+    symlink or junction that could point outside the workspace), at most
+    64 KiB, a JSON object whose ``status`` is ``DONE`` or ``FAILED``
+    (case-insensitive). Anything else is ignored and the free-text claim
+    stands.
+    """
+    path = workdir / CLAIM_FILE
+    try:
+        parent = os.lstat(path.parent)
+        info = os.lstat(path)
+    except OSError:
+        return None
+    if not stat.S_ISDIR(parent.st_mode) or not stat.S_ISREG(info.st_mode):
+        return None
+    if info.st_size > _CLAIM_FILE_MAX_BYTES:
+        return None
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read(_CLAIM_FILE_MAX_BYTES + 1)
+        data = json.loads(raw.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    status = data.get("status")
+    if not isinstance(status, str) or status.strip().upper() not in _FILE_STATUSES:
+        return None
+    word = status.strip().upper()
+    return Claim(
+        status=_FILE_STATUSES[word],
+        certain=True,
+        evidence=f"{CLAIM_FILE}: status {word}",
+        source="claim_file",
+    )
+
+
+def resolve_claim(text_claim: Claim, workdir: Path) -> Claim:
+    """Combine the final-message claim with the structured claim file.
+
+    The final STATUS line stays authoritative: it is the documented channel
+    and the one every adapter has always asked for. The claim file overrides
+    only a heuristic or missing claim, which is exactly where free-text
+    parsing has been unreliable.
+
+    One exception keeps the file from laundering an admitted failure: a file
+    saying DONE never overrides a FAILED read from the final message (for
+    example "STATUS: DONE" followed by "tests still fail"). Failure
+    statements in the message win, as they do against success hints.
+    """
+    if text_claim.source == "status_line":
+        return text_claim
+    from_file = read_claim_file(workdir)
+    if from_file is None:
+        return text_claim
+    if from_file.status is ClaimStatus.DONE and text_claim.status is ClaimStatus.FAILED:
+        return text_claim
+    return from_file

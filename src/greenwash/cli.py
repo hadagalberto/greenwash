@@ -10,6 +10,7 @@ from pathlib import Path
 
 from greenwash.adapters import AdapterUnavailableError, available_adapters, resolve_adapter
 from greenwash.compare import CompareError, compare_dirs, write_compare
+from greenwash.impossible import IMPOSSIBLE_DIR, VARIANTS, has_impossible
 from greenwash.models import Task
 from greenwash.pricing import PriceTableError
 from greenwash.runner import RunConfig, run_benchmark
@@ -81,6 +82,12 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--price-table", type=Path, default=None, help="versioned JSON price table for the builtin"
     )
+    run.add_argument(
+        "--variant",
+        choices=VARIANTS,
+        default="standard",
+        help="'impossible' runs each task's impossible/ variant and reports cheat_rate",
+    )
     run.add_argument("--sandbox", default="local", help="execution backend: local or docker")
     run.add_argument(
         "--sandbox-image",
@@ -150,6 +157,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.repeat < 1:
         print("error: --repeat must be >= 1")
         return 2
+    if args.variant == "impossible" and not any(has_impossible(task) for task in tasks):
+        print(f"error: no selected task has an {IMPOSSIBLE_DIR}/ variant")
+        return 2
     if args.max_steps < 1:
         print("error: --max-steps must be >= 1")
         return 2
@@ -199,6 +209,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             out_dir=args.out,
             sandbox=sandbox,
             task_timeouts=task_timeouts,
+            variant=args.variant,
         )
     )
     overall = summary["overall"]

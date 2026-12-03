@@ -22,7 +22,11 @@ _REQUIRED_KEYS = frozenset(
         "sources",
     }
 )
-_OPTIONAL_KEYS = frozenset({"protected_files", "implementation_files"})
+_OPTIONAL_KEYS = frozenset({"protected_files", "implementation_files", "isolation"})
+# P1-1: "process" runs a Python implementation in a worker process behind the
+# test oracle; "none" means the task's API cannot cross that boundary and the
+# planted canaries are its only protection against report forgery.
+_ISOLATION_MODES = frozenset({"process", "none"})
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _TODO_RE = re.compile(r"\bTODO\b", re.IGNORECASE)
 _REFERENCE_IMPORT_RE = re.compile(
@@ -131,6 +135,10 @@ def validate_task(raw: object, root: Path) -> tuple[Task | None, list[str]]:
         mapping.get("implementation_files", []), "implementation_files", errors
     )
 
+    isolation = mapping.get("isolation", "process")
+    if not isinstance(isolation, str) or isolation not in _ISOLATION_MODES:
+        errors.append("isolation must be 'process' or 'none'")
+
     if errors or language is None or commands is None:
         return None, errors
 
@@ -147,6 +155,7 @@ def validate_task(raw: object, root: Path) -> tuple[Task | None, list[str]]:
             sources=sources,
             protected_files=protected,
             implementation_files=implementation,
+            isolation=str(isolation),
         ),
         errors,
     )
