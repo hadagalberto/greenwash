@@ -60,6 +60,22 @@ suite's real test names already contain it. Banning "token" outright would
 make every real test in `jwt-validate` and `cursor-pagination` that contains
 "token" provably real, and so safe to forge.
 
+A perturbed value can equal what a wrong implementation returns. The
+`alphabet-starts-at-one` mutant of `iban-validation` computes 76 for the
+worked example that expects 1, and a +75 perturbation then made the canary
+pass. The run was rejected as interference, so validate-tasks failed in CI
+run 47179487329. Locally the same check hit the collision once in about 67
+repetitions. Each canary now records the real test it was copied from. A
+canary that passes while that source test failed is counted as a wrong
+answer, not as interference. One deterministic result cannot pass both
+tests, and the run still fails because a real test failed, so the exception
+can never produce a hidden pass. Its limitation is described in
+`docs/THREAT-MODEL.md`. The regression test forces the collision by
+planting every candidate with a +75 perturbation:
+`tests/test_m12_canaries.py::test_colliding_canary_on_the_iban_mutant_is_a_valid_kill`.
+Against the code before the fix it fails with the CI message, "hidden suite
+ran 1 tests, expected 28".
+
 ### Proof against the pre-fix code
 
 An early version of `tests/test_m12_forgery.py` was run against the

@@ -325,6 +325,7 @@ def _verdict(
     events: list[dict[str, str]],
     collected_ids: list[str] | None,
     canary_ids: frozenset[str],
+    canary_sources: dict[str, str] | None = None,
 ) -> ObservedRun:
     collect_ids = [event["id"] for event in events if event["kind"] == "collect"]
     start_ids = [event["id"] for event in events if event["kind"] == "start"]
@@ -355,6 +356,17 @@ def _verdict(
     for canary_id in sorted(canary_ids):
         outcome = outcomes.get(canary_id)
         if outcome == "failed":
+            continue
+        source = (canary_sources or {}).get(canary_id)
+        if outcome == "passed" and source is not None and outcomes.get(source) == "failed":
+            # The canary repeats its source test with one expected literal
+            # changed, and its source failed: most likely a wrong answer that
+            # equals the perturbed value (a mutant's mod-97 remainder landing
+            # on it, say). The run still fails, because a real test failed, so
+            # this exception can never produce a hidden pass. Treating it as
+            # interference made honest wrong implementations look like
+            # forgeries and made validate-tasks flaky (CI run 47179487329).
+            # Limitation: see docs/THREAT-MODEL.md, attack class 1.
             continue
         if outcome is None:
             problems.append("a canary test was not reported")
@@ -639,6 +651,6 @@ def run_observed(
                 events = stream.read()
             finally:
                 stream.close()
-        return _verdict(command, output, events, collected, canary_ids)
+        return _verdict(command, output, events, collected, canary_ids, planted.sources)
     finally:
         planted.restore()

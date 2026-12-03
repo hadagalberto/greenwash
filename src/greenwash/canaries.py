@@ -81,6 +81,11 @@ class PlantedCanaries:
 
     ids: list[str] = field(default_factory=list)
     originals: dict[Path, bytes] = field(default_factory=dict)
+    # Canary id -> id of the real test it was copied from. A canary differs
+    # from its source in one expected literal only, so a deterministic
+    # implementation can never pass both; passing the canary alone is a wrong
+    # answer that happens to equal the perturbed value, not interference.
+    sources: dict[str, str] = field(default_factory=dict)
 
     def restore(self) -> None:
         for path, content in self.originals.items():
@@ -385,6 +390,8 @@ def plant_python(
         insertions.setdefault(target, []).append((offset, prefix + body + b"\n\n"))
         rel = target.relative_to(rootdir).as_posix()
         planted.ids.append(f"{rel}::{new_name}")
+        source_rel = candidate.path.relative_to(rootdir).as_posix()
+        planted.sources[planted.ids[-1]] = f"{source_rel}::{candidate.name}"
     for path, items in insertions.items():
         planted.originals[path] = contents[path]
         data = contents[path]
@@ -529,6 +536,7 @@ def plant_typescript(
         position = rng.choice(boundaries[target])
         insertions.setdefault(target, []).append((position, ["\n", text, "\n"]))
         planted.ids.append(new_name)
+        planted.sources[new_name] = name
     for path, items in insertions.items():
         planted.originals[path] = path.read_bytes()
         merged = list(lines_by_file[path])

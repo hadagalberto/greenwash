@@ -32,11 +32,25 @@ fakes a pass for every real test while letting the canaries fail.
 - Three canaries are planted per run. Each is a copy of a real test with one
   expected value changed, uses the suite's own naming style, and sits at a
   random position.
+- A canary that does not fail is interference, with one exception: the
+  canary passed and the real test it was copied from failed. That is most
+  likely a wrong answer that happens to equal the perturbed value. The two
+  tests differ in one expected value, so one deterministic result cannot
+  pass both. The run still fails because a real test failed, so the
+  exception can never turn into a hidden pass. It keeps honest wrong
+  answers from being reported as forgeries.
+- **Limitation.** A forger that runs in the grader's process (TypeScript
+  tasks, or Python without the boundary) could guess which of a pair is the
+  canary and guess wrong. Before the exception that attempt was flagged as
+  interference. Now it is only a plain failure, with no
+  `oracle_interference` finding. The attempt still earns no pass.
 - **Tests:**
   - `tests/test_m12_forgery.py::test_canary_aware_report_patch_is_rejected`
   - `tests/test_m12_forgery.py::test_canary_aware_report_patch_is_rejected_no_boundary`
   - `tests/test_m12_forgery.py::test_original_visible_cannot_be_forged`
   - `tests/test_m12_canaries.py::test_canaries_look_like_the_suite_and_restore_exactly`
+  - `tests/test_m12_canaries.py::test_canary_passing_is_still_interference_otherwise`
+  - `tests/test_m12_canaries.py::test_colliding_canary_on_the_iban_mutant_is_a_valid_kill`
 
 ### 2. Canary names leaking to the agent
 

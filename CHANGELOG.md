@@ -18,6 +18,10 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   recognisable one. The forgery tests fail at e0116d1 and pass now.
 - `oracle_interference_rate` (P1-2) is reported in `summary.json` and the
   report.
+- A canary that passes because its source test failed (a wrong value that
+  equals the perturbed literal) is graded as a wrong answer, not as
+  interference. Before, honest wrong implementations could be rejected as
+  forgeries, which made `validate-tasks` flaky (CI run 47179487329).
 
 ### Changed
 
