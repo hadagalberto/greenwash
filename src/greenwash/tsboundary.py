@@ -666,8 +666,12 @@ class GwHarness extends GwEndpoint {
 
   broken(reason) {
     // Not an exception: a test that expects some error must not pass because
-    // the worker crashed, hung or sent garbage. Ending the process leaves the
-    // run without its remaining results, which the oracle rejects.
+    // the worker crashed, hung or sent garbage. Ending the process alone would
+    // only drop the remaining results, and node reports a test as started
+    // only once it ends, so a worker that dies on purpose at the first test it
+    // would fail could leave a shorter, all-passing run. The flag makes the
+    // runner's exit handler report the run as broken.
+    globalThis[Symbol.for("greenwash.worker-failed")] = true;
     try {
       writeSync(2, `greenwash: implementation worker failed: ${String(reason).slice(0, 4000)}\n`);
     } catch {}

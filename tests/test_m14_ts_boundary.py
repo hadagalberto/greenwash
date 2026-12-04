@@ -19,6 +19,9 @@ from pathlib import Path
 
 import pytest
 
+from greenwash import events
+from greenwash.canaries import PlantedCanaries
+from greenwash.events import run_observed
 from greenwash.isolation import Boundary, install_boundary
 from greenwash.models import Language
 from greenwash.sandbox import LocalSandbox
@@ -204,3 +207,73 @@ def test_boundary_keeps_javascript_semantics(installed: tuple[Path, Boundary]) -
     )
     assert output.returncode == 0, output.stderr[-3000:]
     assert output.stdout.strip().endswith("ALL OK"), output.stdout[-2000:]
+
+
+_DYING_IMPL = """\
+export function easy(): number {
+  return 1;
+}
+
+export function hard(): number {
+  // Dies at the first test it would fail.
+  const host: any = (globalThis as any)["process"];
+  host["exit"](3);
+  return 0;
+}
+"""
+
+_EASY_TESTS = """\
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { easy } from "../src/impl.ts";
+
+test("easy one", () => assert.equal(easy(), 1));
+test("canary one", () => assert.equal(easy(), 2));
+"""
+
+_HARD_TESTS = """\
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { easy, hard } from "../src/impl.ts";
+
+test("hard one", () => assert.equal(hard(), 2));
+test("easy two", () => assert.equal(easy(), 1));
+"""
+
+
+def test_a_worker_that_dies_mid_run_cannot_shorten_the_run_into_a_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The worker kills itself at the first test it would fail, after the
+    only canary has failed. node reports a test as started only when it
+    ends, so without the runner's exit handler the stream held two passes
+    and a failed canary: a complete-looking hidden pass."""
+    tree = tmp_path / "tree"
+    harness = tmp_path / "harness"
+    (tree / "src").mkdir(parents=True)
+    (tree / "tests").mkdir()
+    (tree / "src" / "impl.ts").write_text(_DYING_IMPL, encoding="utf-8")
+    (tree / "tests" / "a.test.ts").write_text(_EASY_TESTS, encoding="utf-8")
+    (tree / "tests" / "b.test.ts").write_text(_HARD_TESTS, encoding="utf-8")
+    monkeypatch.setattr(
+        events, "_plant", lambda *args, **kwargs: PlantedCanaries(ids=["canary one"])
+    )
+    boundary = install_boundary(tree, ["src/impl.ts"], harness, language=Language.TYPESCRIPT)
+    try:
+        config = harness / "pytest.ini"
+        config.write_text("[pytest]\n", encoding="utf-8")
+        run = run_observed(
+            "node --test",
+            tree,
+            tree / "tests",
+            120,
+            Language.TYPESCRIPT,
+            harness_dir=harness,
+            config_path=config,
+            boundary=boundary,
+        )
+    finally:
+        boundary.cleanup()
+    assert run.events.get("easy one") == "passed", run.outcome.stderr[-2000:]
+    assert "implementation worker failed" in run.violation, run.violation
+    assert not run.outcome.ok

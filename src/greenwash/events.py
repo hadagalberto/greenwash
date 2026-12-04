@@ -150,9 +150,13 @@ try {
 } catch {}
 """
 
+_RUNNER_ENV = "GREENWASH_NODE_RUNNER"
+
 _TS_RUNNER = """\
 import {{ writeSync, appendFileSync, openSync, constants }} from "node:fs";
 import {{ run }} from "node:test";
+
+delete process.env.GREENWASH_NODE_RUNNER;
 
 const NONCE = {nonce!r};
 const MODE = {mode!r};
@@ -205,6 +209,15 @@ stream.on("test:fail", (data) => {{
 }});
 stream.on("test:skip", (data) => emit("result", data, "skipped"));
 stream.on("test:todo", (data) => emit("result", data, "skipped"));
+
+// The TypeScript boundary ends this process when its worker fails. The
+// results still missing would leave a shorter run that can look complete,
+// so the run is reported as broken.
+process.on("exit", () => {{
+  if (globalThis[Symbol.for("greenwash.worker-failed")] === true) {{
+    emit("collecterror", {{ name: "implementation worker failed" }}, "");
+  }}
+}});
 """
 
 
@@ -821,6 +834,20 @@ def run_observed(
                 )
                 env["NODE_OPTIONS"] = f"--import={preload.as_uri()}"
                 argv = ["node", "--experimental-strip-types", str(runner)]
+                if boundary is not None:
+                    # The runner's location travels in the environment, which
+                    # a confined worker cannot read, not in argv, which every
+                    # process of the user can (TypeScript parity review).
+                    # Without the boundary node:test starts a child per test
+                    # file with the runner's own flags, so `-e` cannot be used
+                    # there; nothing confined runs in that mode anyway.
+                    env[_RUNNER_ENV] = runner.as_uri()
+                    argv = [
+                        "node",
+                        "--experimental-strip-types",
+                        "-e",
+                        f"import(process.env.{_RUNNER_ENV})",
+                    ]
                 stream.start_reader()
                 output = backend.run_argv(
                     argv, workdir, timeout_s, env_extra=env, pass_fds=stream.hand_over()
