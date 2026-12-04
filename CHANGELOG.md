@@ -18,7 +18,10 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Landlock, Seatbelt). Test files run inside the runner
   (`isolation: 'none'`), and on Windows results travel over a
   single-instance named pipe that the runner takes before any test loads.
-  The forgery gives hidden 8/8 at `840393f` and the honest 1/8 now. Docker
+  On the `base64url` stub the forgery gives hidden 9/9 at `840393f` and the
+  honest 1/9 now. A worker that dies mid-run can no longer leave a shorter
+  run that passes, and with the boundary the node runner's command line no
+  longer names the harness. Docker
   still has no boundary, async TypeScript APIs cannot cross it, and on
   Linux without Landlock and with Yama at 0 the node runner can be
   ptraced; P1-1 stays PARTIAL.

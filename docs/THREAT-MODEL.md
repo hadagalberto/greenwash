@@ -141,11 +141,17 @@ rewrites or extends the oracle's own event stream.
     connect after it. The grader closes its copy at the spawn, and the
     worker inherits no handle or descriptor (its launcher closes them). The
     nonce and the harness path are not in the worker's command line or
-    environment.
+    environment, nor in the TypeScript runner's command line: the runner
+    finds its script through its environment, which a confined worker
+    cannot read.
   - TypeScript test files run inside the runner (`node:test` with
     `isolation: 'none'`), so there is no test-process report pipe. Before
     this, the implementation shared the test child with node's v8 reporter
     and could rewrite every event it serialised.
+  - A worker that fails ends the test process. node reports a test as
+    started only once it ends, so the results still missing would leave a
+    shorter run that can look complete. The runner's exit handler reports
+    such a run as a collection error, which the oracle rejects.
   - The worker cannot reach the channel through the OS either. On Windows
     it runs at Low integrity with no privileges, so it cannot open the
     oracle or the grader for `PROCESS_DUP_HANDLE` or `PROCESS_VM_WRITE`.
@@ -168,6 +174,7 @@ rewrites or extends the oracle's own event stream.
   - `tests/test_m14_ts_result_channel.py::test_ts_implementation_has_no_route_to_the_result_channel`
   - `tests/test_m14_ts_result_channel.py::test_forger_works_when_the_implementation_shares_the_reporters_process`
   - `tests/test_m14_ts_result_channel.py::test_probe_sees_the_routes_of_an_unconfined_worker`
+  - `tests/test_m14_ts_boundary.py::test_a_worker_that_dies_mid_run_cannot_shorten_the_run_into_a_pass`
 
 ### 8. Tampering with visible tests
 
@@ -330,10 +337,10 @@ correct agents and pass a matching wrong reference.
 - **Copy-back is incomplete when the call raises (Python).** Mutations of
   arguments are not copied back if a Python call raises. The TypeScript
   boundary copies them back in both cases.
-- **The oracle's command line.** The worker's own argv and environment name
-  neither the harness nor the nonce, but the oracle's argv names its
-  runner or plugin file in the harness directory. On Linux and macOS the
-  worker can read it from the process list. It reveals no channel the
-  worker can open: the channel is anonymous or already taken, and harness
-  files are read-only to a confined worker.
+- **The Python oracle's command line.** pytest's argv names the plugin
+  module and the config file in the harness directory. Any process of the
+  user can read a command line, at Low integrity on Windows too (checked
+  for the node runner before it moved its script path to the
+  environment). It reveals no channel the worker can open: the channel is
+  anonymous, and harness files are read-only to a confined worker.
 - **The claim corpus is synthetic** (see `docs/CLAIMS.md`).

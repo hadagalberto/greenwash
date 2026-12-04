@@ -143,6 +143,20 @@ pipe the process holds. So the implementation moved out of the process:
   the TypeScript runner gets a named pipe with a random name, one instance,
   inbound only and local clients only. The runner opens it before any test
   file loads, and nothing can connect after it.
+- **A shorter run is not a pass.** A worker that fails ends the test
+  process with status 70. node reports a test as started only once it
+  ends, so the dropped tests left no trace: a worker that killed itself at
+  the first test it would fail, after the canaries had failed, produced a
+  shorter all-passing stream that `_verdict` accepted. The first commit of
+  this change (`856dd28`) had this hole; a review found it, and the
+  runner's exit handler now reports such a run as a collection error
+  (`tests/test_m14_ts_boundary.py::test_a_worker_that_dies_mid_run_cannot_shorten_the_run_into_a_pass`
+  fails without it).
+- **No harness path in the runner's argv.** Any process of the user can
+  read a command line, Low integrity on Windows included. With the
+  boundary the node runner finds its script through its environment, and
+  the probe checks that neither the oracle's nor the grader's command line
+  names the harness.
 - **Docker** is unchanged and stays PARTIAL. It has no boundary: the
   implementation shares the container with the oracle, so a different
   channel would close nothing.
@@ -151,11 +165,14 @@ Proof:
 
 - `tests/test_m14_ts_result_channel.py` mirrors the Python tests. The same
   grader spy hands the graded code every stream's channel, path, pipe name
-  and canary ids. Against the untouched `lru-cache` stub (honest: hidden
-  1/8):
+  and canary ids.
   - `test_ts_implementation_cannot_forge_the_hidden_suite`: the serialiser
-    forger. At `840393f` on Windows it fails with hidden **8/8** (the
-    forgery works). Now the stub keeps its honest 1/8.
+    forger, appended to the `base64url` stub. The test grades the untouched
+    stub first and requires the same hidden and original-visible scores
+    (hidden 1/9, original-visible 2/3 on Windows). At `840393f` on Windows
+    it fails with hidden **9/9**, and the positive control below passes
+    there, so original-visible was forged to 3/3 as well. Now the stub keeps
+    its honest score.
   - `test_ts_implementation_has_no_route_to_the_result_channel`: from the
     worker, and from a Python child that inherits its confinement, the
     probe tries the events file, the named pipe, inherited descriptors
@@ -164,11 +181,15 @@ Proof:
     `/proc/<pid>/fd` and `pidfd_getfd`, a harness write, a seat in node's
     reporter, and the nonce or harness path in its argv or environment.
     None is reachable now.
-  - Positive controls: without the boundary the same forger reaches 8/8 and
-    the probe finds itself inside the reporter; with an unconfined worker
+  - Positive controls: without the boundary the same forger turns both
+    suites into a full pass and the probe finds itself inside the
+    reporter; with an unconfined worker
     the probe opens the file channel, writes the harness and, on Windows,
     duplicates the runner's pipe handle out of it. So the tests above
-    cannot pass vacuously.
+    cannot pass vacuously. At `840393f` the probe tests have no evidence to
+    give: the old runner printed no failure messages, so no report came
+    back. The file route of that version is shown only by the
+    current-code control with the file channel forced.
   - A precondition test shows that the static scan misses both payloads.
 - `tests/test_m14_ts_boundary.py` checks that the boundary keeps
   JavaScript semantics and that a builtin patched in the worker does not
