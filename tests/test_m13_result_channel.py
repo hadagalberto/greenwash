@@ -221,7 +221,12 @@ class _Hint:
         self.path = path
         self.lock = threading.Lock()
         self.local = threading.local()
-        self.data: dict[str, Any] = {"grader_pid": os.getpid(), "streams": {}, "harness_dir": ""}
+        self.data: dict[str, Any] = {
+            "grader_pid": os.getpid(),
+            "streams": {},
+            "harness_dir": "",
+            "python": sys.executable,
+        }
         self._write()
         real_plant = events._plant
         real_create = events._Stream.create
@@ -246,6 +251,8 @@ class _Hint:
                 self.data["harness_dir"] = str(harness_dir)
                 self.data["streams"][stream.nonce] = {
                     "path": str(path) if path is not None else "",
+                    # The named pipe of a TypeScript run on Windows.
+                    "pipe": str(stream.target) if stream.mode == "npipe" else "",
                     "inodes": inodes,
                     "canaries": list(getattr(self.local, "canaries", [])),
                 }

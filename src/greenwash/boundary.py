@@ -1366,8 +1366,84 @@ def worker_main(worker_dir: str) -> None:
     worker.run()
 
 
+def _close_inherited_handles() -> None:  # pragma: no cover - runs in the launcher
+    """Close every inherited Windows handle except the three standard ones.
+
+    Node starts children with handle inheritance on, so the launcher inherits
+    whatever its parent holds. Handles opened by Python itself are not
+    inheritable (PEP 446), so the inherit flag singles out what came from the
+    parent.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = getattr(ctypes, "WinDLL")("kernel32", use_last_error=True)  # noqa: B009
+    kernel32.GetStdHandle.restype = wintypes.HANDLE
+    kernel32.GetHandleInformation.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    keep = {kernel32.GetStdHandle(code) for code in (-10, -11, -12)}
+    flags = wintypes.DWORD()
+    for value in range(4, 1 << 16, 4):
+        if value in keep:
+            continue
+        handle = wintypes.HANDLE(value)
+        if kernel32.GetHandleInformation(handle, ctypes.byref(flags)) and flags.value & 1:
+            kernel32.CloseHandle(handle)
+
+
+# Environment variables the node worker keeps: nothing that names the harness.
+_NODE_ENV = ("SYSTEMROOT", "WINDIR", "PATH", "PATHEXT", "TZ", "LANG", "LANGUAGE")
+
+
+def node_worker_main(  # pragma: no cover - runs in the launcher process
+    worker_dir: str, node: str, script: str, describe: bool
+) -> None:
+    """Launcher of the TypeScript worker (``tsboundary.py``).
+
+    Node cannot confine itself, so this process does it and then starts node,
+    which inherits the confinement: Low integrity on Windows, the Landlock
+    domain on Linux, the Seatbelt profile on macOS. Inherited descriptors and
+    handles are closed first, so the worker cannot hold the result channel.
+    """
+    if sys.platform == "win32":
+        _close_inherited_handles()
+        _limit_worker_memory()
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if name.upper() in _NODE_ENV or name.upper().startswith("LC_")
+    }
+    env["GW_CONFINEMENT"] = confine_worker() if _WORKER_CONFINE else ""
+    argv = [
+        node,
+        "--experimental-strip-types",
+        "--no-warnings",
+        "--max-old-space-size=2048",
+        script,
+        worker_dir,
+    ]
+    if describe:
+        argv.append("--describe")
+    if sys.platform == "win32":
+        child = subprocess.Popen(
+            argv, cwd=worker_dir, env=env, stdin=0, stdout=1, stderr=2, close_fds=True
+        )
+        raise SystemExit(child.wait())
+    else:
+        for fd in (0, 1):
+            with contextlib.suppress(OSError):
+                os.set_blocking(fd, True)
+        os.chdir(worker_dir)
+        # Everything but stdin, stdout and stderr goes: the result channel
+        # the runner passed down, and anything else a parent left open.
+        os.closerange(3, 1 << 16)
+        os.execve(node, argv, env)
+
+
 if __name__ == "__main__":  # pragma: no cover - exercised through subprocesses
     if len(sys.argv) == 3 and sys.argv[1] == "--worker":
         worker_main(sys.argv[2])
+    elif len(sys.argv) == 5 and sys.argv[1] in ("--node-worker", "--node-describe"):
+        node_worker_main(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[1] == "--node-describe")
     else:
         raise SystemExit("usage: boundary.py --worker <implementation directory>")

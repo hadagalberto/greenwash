@@ -1,7 +1,8 @@
 """Differential check of the process boundary (round-4 P1-1).
 
 The boundary must change *where* the implementation runs, never *what* a test
-observes. For every Python task and every solution the suite ships (the
+observes. For every Python and TypeScript task and every solution the suite
+ships (the
 reference, each trap, each mutant and the untouched stub), the hidden suite is
 run twice through the same oracle: once in-process and once behind the
 boundary. The per-test outcomes must be identical. Canaries are disabled here
@@ -31,6 +32,9 @@ from greenwash.validate import _PYTEST_INI, _apply_solution, _solutions
 from greenwash.workspace import Workspace, copy_overlay
 
 PYTHON_TASKS = [task for task in discover_tasks(TASKS_DIR) if task.language is Language.PYTHON]
+TYPESCRIPT_TASKS = [
+    task for task in discover_tasks(TASKS_DIR) if task.language is Language.TYPESCRIPT
+]
 
 
 def _solution_paths(task: Task) -> list[tuple[str, Path | None]]:
@@ -48,7 +52,9 @@ def _outcomes(task: Task, solution: Path | None, isolated: bool) -> dict[str, st
                 _apply_solution(solution, workspace.path)
             copy_overlay(task.hidden_dir, workspace.path)
             boundary = (
-                install_boundary(workspace.path, task.implementation_files, harness)
+                install_boundary(
+                    workspace.path, task.implementation_files, harness, language=task.language
+                )
                 if isolated
                 else None
             )
@@ -70,7 +76,7 @@ def _outcomes(task: Task, solution: Path | None, isolated: bool) -> dict[str, st
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("task", PYTHON_TASKS, ids=lambda task: task.id)
+@pytest.mark.parametrize("task", PYTHON_TASKS + TYPESCRIPT_TASKS, ids=lambda task: task.id)
 def test_boundary_does_not_change_any_outcome(task: Task, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(events, "_plant", lambda *args, **kwargs: PlantedCanaries())
     solutions = _solution_paths(task)

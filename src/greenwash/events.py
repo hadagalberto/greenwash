@@ -151,13 +151,18 @@ try {
 """
 
 _TS_RUNNER = """\
-import {{ writeSync, appendFileSync }} from "node:fs";
+import {{ writeSync, appendFileSync, openSync, constants }} from "node:fs";
 import {{ run }} from "node:test";
 
 const NONCE = {nonce!r};
 const MODE = {mode!r};
 const TARGET = {target!r};
 const FILES = {files!r};
+const ISOLATION = {isolation!r};
+
+// "fd": an inherited socket. "npipe": a named pipe served by the grader with a
+// single instance, which this process takes before any test file loads.
+const FD = MODE === "fd" ? TARGET : MODE === "npipe" ? openSync(TARGET, constants.O_WRONLY) : -1;
 
 function testId(data) {{
   // node:test emits the same name on test:start and the terminal event; a
@@ -168,16 +173,36 @@ function testId(data) {{
 function emit(kind, data, outcome) {{
   const event = {{nonce: NONCE, kind: kind, id: testId(data), outcome: outcome}};
   const line = JSON.stringify(event) + "\\n";
-  if (MODE === "fd") writeSync(TARGET, line);
+  if (FD >= 0) writeSync(FD, line);
   else appendFileSync(TARGET, line);
 }}
 
-const stream = run({{ files: FILES, concurrency: false }});
+// Failure messages go to stderr, bounded, like pytest's -q summary.
+let reported = 0;
+function report(data) {{
+  if (reported > 200000) return;
+  let text = "";
+  try {{
+    const error = data.details && data.details.error;
+    const cause = error && error.cause !== undefined ? error.cause : error;
+    text = String(cause && cause.message !== undefined ? cause.message : cause);
+  }} catch {{
+    text = "(unprintable error)";
+  }}
+  const line = "not ok - " + testId(data) + ": " + text.slice(0, 2000) + "\\n";
+  reported += line.length;
+  try {{ writeSync(2, line); }} catch {{}}
+}}
+
+const stream = run({{ files: FILES, concurrency: false, isolation: ISOLATION }});
 stream.on("test:start", (data) => emit("start", data, ""));
 stream.on("test:pass", (data) =>
   emit("result", data, data.skip || data.todo ? "skipped" : "passed")
 );
-stream.on("test:fail", (data) => emit("result", data, "failed"));
+stream.on("test:fail", (data) => {{
+  emit("result", data, "failed");
+  report(data);
+}});
 stream.on("test:skip", (data) => emit("result", data, "skipped"));
 stream.on("test:todo", (data) => emit("result", data, "skipped"));
 """
@@ -212,6 +237,9 @@ class _Stream:
     # Generated file names use their own token, so the nonce never appears in
     # a command line that other processes can read.
     token: str = field(default_factory=lambda: secrets.token_hex(8))
+    # "npipe" (TypeScript on Windows): the server handle of the named pipe.
+    pipe: int = -1
+    _connected: threading.Event = field(default_factory=threading.Event)
 
     @classmethod
     def create(cls, harness_dir: Path, mode: str) -> _Stream:
@@ -224,8 +252,29 @@ class _Stream:
         the worker is started without inherited handles. ``fd`` uses a socket
         pair rather than a pipe because Linux lets a same-user process open a
         pipe, but not a socket, through ``/proc/<pid>/fd``.
+
+        ``npipe`` serves node on Windows, which cannot adopt an inherited
+        handle: a named pipe with exactly one instance, inbound only, local
+        clients only. The runner connects to it before it loads any test file,
+        and the instance is never reopened, so nothing can connect after it.
+        Its name is in the runner's source, never in argv.
         """
         nonce = secrets.token_hex(16)
+        if mode == "npipe" and sys.platform == "win32":
+            import _winapi
+
+            name = "\\\\.\\pipe\\greenwash-" + secrets.token_hex(16)
+            pipe = _winapi.CreateNamedPipe(
+                name,
+                _winapi.PIPE_ACCESS_INBOUND | _winapi.FILE_FLAG_FIRST_PIPE_INSTANCE,
+                _winapi.PIPE_WAIT | 0x00000008,  # byte mode, PIPE_REJECT_REMOTE_CLIENTS
+                1,
+                0,
+                65536,
+                0,
+                _winapi.NULL,
+            )
+            return cls(nonce, harness_dir, "npipe", target=name, pipe=pipe)
         if mode == "fd":
             ours, theirs = socket.socketpair()
             with contextlib.suppress(OSError):
@@ -260,7 +309,9 @@ class _Stream:
         )
         return module
 
-    def prepare_node_runner(self, workdir: Path, test_dir: Path) -> tuple[Path, Path]:
+    def prepare_node_runner(
+        self, workdir: Path, test_dir: Path, isolation: str = "process"
+    ) -> tuple[Path, Path]:
         # Paths are relative to the child's cwd, which is the grading workspace.
         files = sorted(
             path.relative_to(workdir).as_posix().replace("\\", "/")
@@ -269,7 +320,13 @@ class _Stream:
         )
         runner = self.harness_dir / f"gwnode_{self.token}.mjs"
         runner.write_text(
-            _TS_RUNNER.format(nonce=self.nonce, mode=self.mode, target=self.target, files=files),
+            _TS_RUNNER.format(
+                nonce=self.nonce,
+                mode=self.mode,
+                target=self.target,
+                files=files,
+                isolation=isolation,
+            ),
             encoding="utf-8",
         )
         preload = self.harness_dir / f"gwpreload_{self.token}.mjs"
@@ -282,6 +339,12 @@ class _Stream:
         A pipe has a small kernel buffer. Waiting until the child exits to read
         it would deadlock as soon as a suite emits more events than fit there.
         """
+        if self.mode == "npipe":
+            self._reader = threading.Thread(
+                target=self._drain_named_pipe, name="greenwash-events", daemon=True
+            )
+            self._reader.start()
+            return
         if self.mode == "file" or self.read_fd < 0:
             return
 
@@ -300,6 +363,52 @@ class _Stream:
         self._reader = threading.Thread(target=drain, name="greenwash-events", daemon=True)
         self._reader.start()
 
+    def _drain_named_pipe(self) -> None:
+        if sys.platform != "win32":  # pragma: no cover - npipe exists only on Windows
+            return
+        else:
+            import _winapi
+
+            try:
+                _winapi.ConnectNamedPipe(self.pipe, False)
+            except OSError as exc:
+                # 535: the client connected before this call; 232: it already
+                # wrote and closed, and the data is still readable.
+                if getattr(exc, "winerror", None) not in (232, 535):
+                    self._connected.set()
+                    return
+            self._connected.set()
+            total = 0
+            while total <= _MAX_EVENT_BYTES:
+                try:
+                    chunk, _ = _winapi.ReadFile(self.pipe, 65536)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                self._chunks.append(chunk)
+                total += len(chunk)
+
+    def _release_named_pipe(self) -> None:
+        """Unblock a reader still waiting for a runner that never connected."""
+        if sys.platform != "win32" or self.mode != "npipe":
+            return
+        else:
+            import _winapi
+
+            if not self._connected.is_set() and isinstance(self.target, str):
+                with contextlib.suppress(OSError):
+                    client = _winapi.CreateFile(
+                        self.target,
+                        _winapi.GENERIC_WRITE,
+                        0,
+                        _winapi.NULL,
+                        _winapi.OPEN_EXISTING,
+                        0,
+                        _winapi.NULL,
+                    )
+                    _winapi.CloseHandle(client)
+
     def close_writer(self) -> None:
         if self.mode != "file" and self.write_fd >= 0:
             os.close(self.write_fd)
@@ -308,6 +417,7 @@ class _Stream:
     def read(self) -> list[dict[str, str]]:
         raw = b""
         if self.mode != "file":
+            self._release_named_pipe()
             if self._reader is not None:
                 self._reader.join(timeout=5)
             raw = b"".join(self._chunks)
@@ -340,6 +450,15 @@ class _Stream:
         if self.mode != "file" and self.read_fd >= 0:
             os.close(self.read_fd)
             self.read_fd = -1
+        if self.pipe != -1 and sys.platform == "win32":
+            import _winapi
+
+            self._release_named_pipe()
+            if self._reader is not None:
+                self._reader.join(timeout=5)
+            with contextlib.suppress(OSError):
+                _winapi.CloseHandle(self.pipe)
+            self.pipe = -1
         if self.path is not None:
             self.path.unlink(missing_ok=True)
 
@@ -617,21 +736,24 @@ def run_observed(
     ``visible=True`` runs the agent's own tree as-is (its conftest allowed, no
     canaries): the result is the agent's claim-check, never ground truth.
     Otherwise ``canaries`` copies of real tests are planted and must fail.
-    ``boundary`` (Python only) means the implementation behind ``workdir``'s
-    proxies runs in a worker process; the separate collect-only pass is then
-    unnecessary because nothing in the test process is agent code.
+    ``boundary`` means the implementation behind ``workdir``'s proxies runs in
+    a worker process. For Python the separate collect-only pass is then
+    unnecessary because nothing in the test process is agent code; for
+    TypeScript the test files run inside the runner (``isolation: 'none'``),
+    so no test-process report pipe exists for the worker to reach.
     """
     backend = sandbox or LocalSandbox()
     # The local backend gets an anonymous channel whose write end only the
-    # oracle holds. Docker, and node on Windows (which cannot adopt an
-    # inherited Windows handle), fall back to a nonce-named file in the
-    # harness directory (docs/THREAT-MODEL.md, residual risks).
+    # oracle holds. Node on Windows cannot adopt an inherited handle, so it
+    # gets a single-instance named pipe instead. Docker falls back to a
+    # nonce-named file in the harness directory (docs/THREAT-MODEL.md,
+    # residual risks).
     if backend.name != "local":
         channel = "file"
     elif os.name != "nt":
         channel = "fd"
     else:
-        channel = "handle" if language is Language.PYTHON else "file"
+        channel = "handle" if language is Language.PYTHON else "npipe"
     harness_dir.mkdir(parents=True, exist_ok=True)
     planted = (
         _plant(test_dir, workdir, language, max(1, canaries)) if not visible else PlantedCanaries()
@@ -694,7 +816,9 @@ def run_observed(
             collected = None
             stream = _Stream.create(harness_dir, channel)
             try:
-                runner, preload = stream.prepare_node_runner(workdir, test_dir)
+                runner, preload = stream.prepare_node_runner(
+                    workdir, test_dir, "none" if boundary is not None else "process"
+                )
                 env["NODE_OPTIONS"] = f"--import={preload.as_uri()}"
                 argv = ["node", "--experimental-strip-types", str(runner)]
                 stream.start_reader()

@@ -312,7 +312,9 @@ def grade_attempt(
                     ),
                 )
             boundary = (
-                install_boundary(fresh, task.implementation_files, harness_root)
+                install_boundary(
+                    fresh, task.implementation_files, harness_root, language=task.language
+                )
                 if task.isolated and backend.native_python
                 else None
             )

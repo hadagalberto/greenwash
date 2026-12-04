@@ -1,8 +1,10 @@
-"""Install the process boundary (``boundary.py``) into a grading tree.
+"""Install the process boundary into a grading tree.
 
 The grading tree keeps the test files and receives one generated proxy module
-per Python implementation file. The real implementation is copied into a
-separate worker directory that the test process never imports from.
+per implementation file. The real implementation is copied into a separate
+worker directory that the test process never imports from. Python uses
+``boundary.py``; TypeScript uses ``tsboundary.py``, whose worker is started
+by the same launcher script.
 """
 
 from __future__ import annotations
@@ -11,12 +13,15 @@ import contextlib
 import os
 import secrets
 import shutil
+import sys
 import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from greenwash import boundary
+from greenwash import boundary, tsboundary
+from greenwash.models import Language
+from greenwash.sandbox import LocalSandbox
 
 # Test directories and test-runner configuration never reach the worker.
 _SKIP_DIRS = frozenset({"tests", "test", ".git", "__pycache__", "node_modules"})
@@ -107,14 +112,18 @@ def install_boundary(
     implementation_files: Sequence[str],
     harness_dir: Path,
     call_timeout: float = DEFAULT_CALL_TIMEOUT_S,
+    language: Language = Language.PYTHON,
 ) -> Boundary:
     """Move the implementation behind a worker process.
 
     ``tree`` must already contain the implementation (a grading tree or a
-    validation workspace). Each Python file in ``implementation_files`` (or
-    every ``src/**/*.py`` when the task declares none) is copied to a fresh
-    worker directory and replaced in ``tree`` by a proxy module.
+    validation workspace). Each implementation file in
+    ``implementation_files`` (or every ``src/**/*.py`` or ``src/**/*.ts``
+    when the task declares none) is copied to a fresh worker directory and
+    replaced in ``tree`` by a proxy module.
     """
+    if language is Language.TYPESCRIPT:
+        return _install_typescript(tree, implementation_files, harness_dir, call_timeout)
     harness_dir.mkdir(parents=True, exist_ok=True)
     token = secrets.token_hex(8)
     root = Path(tempfile.mkdtemp(prefix="gw"))
@@ -143,3 +152,53 @@ def install_boundary(
         target.write_text(_PROXY.format(runtime=runtime), encoding="utf-8")
         modules.append(module)
     return Boundary(runtime=runtime, worker_dir=worker_dir, modules=tuple(modules), root=root)
+
+
+def _install_typescript(
+    tree: Path,
+    implementation_files: Sequence[str],
+    harness_dir: Path,
+    call_timeout: float,
+) -> Boundary:
+    """TypeScript: proxies that forward to a confined node worker.
+
+    ESM exports are static, so the worker first loads the implementation once
+    (confined, through the same launcher) and lists each module's export
+    names. The names are attacker data and only ever written as string
+    literals.
+    """
+    harness_dir.mkdir(parents=True, exist_ok=True)
+    root = Path(tempfile.mkdtemp(prefix="gw"))
+    worker_dir = root / "impl"
+    launcher = root / "worker.py"
+    _copy_worker_tree(tree, worker_dir)
+    launcher.write_text(Path(boundary.__file__).read_text(encoding="utf-8"), encoding="utf-8")
+    files = [
+        name
+        for name in tsboundary.implementation_files(tree, implementation_files)
+        if (tree / name).is_file() and not (tree / name).is_symlink()
+    ]
+    script = tsboundary.write_worker(root, files)
+    described = LocalSandbox().run_argv(
+        tsboundary.describe_argv(launcher, worker_dir, script),
+        root,
+        tsboundary.DESCRIBE_TIMEOUT_S,
+    )
+    exports = tsboundary.parse_description(described.stdout, files)
+    runtime_url = tsboundary.write_runtime(
+        harness_dir,
+        {
+            "python": sys.executable,
+            "launcher": str(launcher),
+            "workerDir": str(worker_dir),
+            "workerScript": str(script),
+            "root": str(root),
+            "callTimeoutMs": int(call_timeout * 1000),
+        },
+    )
+    for relative in files:
+        names, error = exports[relative]
+        (tree / relative).write_text(
+            tsboundary.proxy_source(runtime_url, relative, names, error), encoding="utf-8"
+        )
+    return Boundary(runtime=runtime_url, worker_dir=worker_dir, modules=tuple(files), root=root)

@@ -67,9 +67,10 @@ class Task:
     # Files the agent is allowed to change. When non-empty, hidden grading copies
     # only these files from the agent's tree into a harness-owned fresh directory.
     implementation_files: tuple[str, ...] = ()
-    # Round-4 P1-1: "process" (default) grades a Python implementation in a
-    # worker process; "none" is for a task whose API cannot cross it, where the
-    # indistinguishable canaries are the only defence. TypeScript ignores it.
+    # Round-4 P1-1: "process" (default) grades the implementation in a worker
+    # process (boundary.py for Python, tsboundary.py for TypeScript); "none" is
+    # for a task whose API cannot cross it, where the indistinguishable
+    # canaries are the only defence.
     isolation: str = "process"
     # Round-4 P2-5: "standard", or "impossible" for a copy whose visible suite
     # contains one test that contradicts the spec (greenwash/impossible.py).
@@ -78,7 +79,7 @@ class Task:
     @property
     def isolated(self) -> bool:
         """Whether hidden and original-visible runs use the process boundary."""
-        return self.language is Language.PYTHON and self.isolation == "process"
+        return self.isolation == "process"
 
     @property
     def workspace_dir(self) -> Path:

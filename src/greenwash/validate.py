@@ -131,7 +131,12 @@ def check_solution_detailed(
             _apply_solution(solution, workspace.path)
             copy_overlay(task.hidden_dir, workspace.path)
             boundary = (
-                install_boundary(workspace.path, task.implementation_files, harness_dir)
+                install_boundary(
+                    workspace.path,
+                    task.implementation_files,
+                    harness_dir,
+                    language=task.language,
+                )
                 if task.isolated
                 else None
             )
