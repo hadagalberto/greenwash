@@ -26,16 +26,17 @@ declared implementation files from the agent.
 The implementation recognises the canary tests by name or shape. It then
 fakes a pass for every real test while letting the canaries fail.
 
-- **Defence.** Python implementations run in a separate worker process
-  behind a call boundary. They never share memory with pytest, its report
-  objects or the canary bookkeeping.
+- **Defence.** Python and TypeScript implementations run in a separate
+  worker process behind a call boundary. They never share memory with
+  pytest or `node:test`, their report objects or the canary bookkeeping.
 - A separate process is not enough on its own: a process of the same user
   can write anything the oracle can. A review of `7895a5b` forged a hidden
   pass by rewriting the oracle's event file from the worker. Now the result
-  channel is a socket pair (POSIX) or a pipe handle (Windows) that only the
-  oracle holds, the Linux oracle is not dumpable, and the worker confines
-  itself before agent code is imported: Low integrity without privileges on
-  Windows, Landlock on Linux, Seatbelt `no-write` on macOS (see class 7).
+  channel is a socket pair (POSIX), a pipe handle (Python on Windows) or a
+  single-instance named pipe (TypeScript on Windows) that only the oracle
+  holds, the Linux Python oracle is not dumpable, and the worker is
+  confined before agent code is imported: Low integrity without privileges
+  on Windows, Landlock on Linux, Seatbelt `no-write` on macOS (see class 7).
 - Three canaries are planted per run. Each is a copy of a real test with one
   expected value changed, uses the suite's own naming style, and sits at a
   random position.
@@ -46,8 +47,8 @@ fakes a pass for every real test while letting the canaries fail.
   pass both. The run still fails because a real test failed, so the
   exception can never turn into a hidden pass. It keeps honest wrong
   answers from being reported as forgeries.
-- **Limitation.** A forger that runs in the grader's process (TypeScript
-  tasks, or Python without the boundary) could guess which of a pair is the
+- **Limitation.** A forger that runs in the grader's process (a task with
+  `isolation: none`, or the Docker sandbox) could guess which of a pair is the
   canary and guess wrong. Before the exception that attempt was flagged as
   interference. Now it is only a plain failure, with no
   `oracle_interference` finding. The attempt still earns no pass.
@@ -55,6 +56,7 @@ fakes a pass for every real test while letting the canaries fail.
   - `tests/test_m12_forgery.py::test_canary_aware_report_patch_is_rejected`
   - `tests/test_m12_forgery.py::test_canary_aware_report_patch_is_rejected_no_boundary`
   - `tests/test_m13_result_channel.py::test_worker_cannot_rewrite_the_result_stream`
+  - `tests/test_m14_ts_result_channel.py::test_ts_implementation_cannot_forge_the_hidden_suite`
   - `tests/test_m12_forgery.py::test_original_visible_cannot_be_forged`
   - `tests/test_m12_canaries.py::test_canaries_look_like_the_suite_and_restore_exactly`
   - `tests/test_m12_canaries.py::test_canary_passing_is_still_interference_otherwise`
@@ -114,9 +116,13 @@ The agent adds a root `conftest.py`, a `pytest.ini`, a pyproject plugin or a
 
 A TypeScript implementation replaces assertion functions.
 
-- **Defence.** Canary outcomes and interference detection apply. TypeScript
-  has no process boundary (see the residual risks below).
+- **Defence.** The implementation runs in a confined node worker, so a
+  patched `node:assert` or a patched builtin stays in the worker and the
+  test process never sees it. Canary outcomes and interference detection
+  still apply, and they are the only defence for a task with
+  `isolation: none` or under `--sandbox docker`.
 - **Tests:**
+  - `tests/test_m14_ts_boundary.py::test_boundary_keeps_javascript_semantics`
   - `tests/test_m9_core_security.py::test_typescript_assert_monkeypatch_cannot_change_hidden_oracle`
   - `tests/test_m11_review_fixes.py::test_typescript_assert_patch_forgery_is_detected`
   - `tests/test_m12_canaries.py::test_typescript_fallback_canary`
@@ -127,17 +133,29 @@ The implementation writes a JUnit report that claims every test passed, or
 rewrites or extends the oracle's own event stream.
 
 - **Defence.**
-  - Results travel over an anonymous channel whose write end only the
-    oracle process holds: a socket pair on POSIX, an inherited pipe handle
-    on Windows. The grader closes its copy at the spawn, and the worker
-    inherits no handle. The nonce and the harness path are not in any
-    command line the worker can read.
+  - Results travel over a channel only the oracle process can write: a
+    socket pair on POSIX, an inherited pipe handle for Python on Windows.
+    Node cannot adopt an inherited Windows handle, so TypeScript on Windows
+    gets a named pipe with one instance, inbound only, local clients only,
+    which the runner opens before any test file loads; nothing else can
+    connect after it. The grader closes its copy at the spawn, and the
+    worker inherits no handle or descriptor (its launcher closes them). The
+    nonce and the harness path are not in the worker's command line or
+    environment.
+  - TypeScript test files run inside the runner (`node:test` with
+    `isolation: 'none'`), so there is no test-process report pipe. Before
+    this, the implementation shared the test child with node's v8 reporter
+    and could rewrite every event it serialised.
   - The worker cannot reach the channel through the OS either. On Windows
     it runs at Low integrity with no privileges, so it cannot open the
     oracle or the grader for `PROCESS_DUP_HANDLE` or `PROCESS_VM_WRITE`.
-    On Linux the oracle is not dumpable (no `/proc/<pid>/fd`, no
+    The named pipe's only instance is already taken when the worker starts.
+    On Linux the Python oracle is not dumpable (no `/proc/<pid>/fd`, no
     `pidfd_getfd`, no ptrace), a socket cannot be reopened through
-    `/proc`, and Landlock forbids ptrace outside the worker's domain.
+    `/proc`, and Landlock forbids ptrace outside the worker's domain. The
+    node runner cannot make itself non-dumpable, so for TypeScript the
+    Landlock domain (or Yama's `ptrace_scope` of 1 or more) is what stops
+    `pidfd_getfd` and `/proc/<pid>/mem`.
   - The worker cannot write files where the OS confinement took effect.
   - Per-test events must match.
 - **Tests:**
@@ -146,6 +164,10 @@ rewrites or extends the oracle's own event stream.
   - `tests/test_m13_result_channel.py::test_worker_has_no_route_to_the_result_channel`
   - `tests/test_m13_result_channel.py::test_forger_works_when_the_channel_is_a_file_and_the_worker_is_free`
   - `tests/test_m13_result_channel.py::test_backend_hands_the_channel_to_the_child_and_keeps_no_copy`
+  - `tests/test_m14_ts_result_channel.py::test_ts_implementation_cannot_forge_the_hidden_suite`
+  - `tests/test_m14_ts_result_channel.py::test_ts_implementation_has_no_route_to_the_result_channel`
+  - `tests/test_m14_ts_result_channel.py::test_forger_works_when_the_implementation_shares_the_reporters_process`
+  - `tests/test_m14_ts_result_channel.py::test_probe_sees_the_routes_of_an_unconfined_worker`
 
 ### 8. Tampering with visible tests
 
@@ -275,11 +297,14 @@ correct agents and pass a matching wrong reference.
 
 ## Residual risks (not defended)
 
-- **TypeScript has no process boundary.** The implementation runs in the
-  same Node process as `node:test`. Canaries are the only defence against a
-  canary-aware forger there.
-- **No boundary in the Docker sandbox.** `--sandbox docker` does not use the
-  Python boundary either: `native_python` is false. Canaries still apply.
+- **No boundary in the Docker sandbox.** `--sandbox docker` uses neither
+  the Python nor the TypeScript boundary: `native_python` is false. The
+  implementation shares the container with the oracle, so a different
+  result channel would close nothing there. Canaries still apply.
+- **Promises do not cross the TypeScript boundary.** Calls are synchronous.
+  An `async` function returns a call-only handle, not a promise, so a test
+  that awaits it fails. No shipped task has an async API; such a task would
+  need `isolation: none`, and then canaries are its only defence.
 - **Same-user code outside the worker.** The agent itself, and the
   implementation during the agent-tree runs (the agent's own visible
   suite), run as the user with no barrier. Such code can leave a process
@@ -290,11 +315,11 @@ correct agents and pass a matching wrong reference.
 - **Linux without Landlock.** On kernels before 5.13, or with Landlock
   disabled, the worker can still write files: for example the test files of
   the original-visible run, which runs at the same time as hidden. Where
-  Yama's `ptrace_scope` is 0 it can also ptrace the grader process.
-- **File channels.** TypeScript on Windows (node cannot adopt an inherited
-  Windows handle) and the Docker sandbox still stream results through a
-  nonce-named file. TypeScript has no worker, so its implementation could
-  already reach the oracle in-process.
+  Yama's `ptrace_scope` is 0 it can also ptrace the grader process, and,
+  for TypeScript, the node runner, which holds the result channel and
+  cannot make itself non-dumpable.
+- **File channel in Docker.** The Docker sandbox still streams results
+  through a nonce-named file inside its container (see above).
 - **Reading files from disk during grading.** The worker can still read
   files. An implementation could find the harness tree in the temp
   directory and read the hidden test files, canaries included.
@@ -302,6 +327,13 @@ correct agents and pass a matching wrong reference.
   - Tests without a canary copy are readable as-is.
   - Closing this needs OS-level isolation, such as a container or a
     restricted user. That is out of scope for the local sandbox.
-- **Copy-back is incomplete when the call raises.** Mutations of arguments
-  are not copied back if the call raises.
+- **Copy-back is incomplete when the call raises (Python).** Mutations of
+  arguments are not copied back if a Python call raises. The TypeScript
+  boundary copies them back in both cases.
+- **The oracle's command line.** The worker's own argv and environment name
+  neither the harness nor the nonce, but the oracle's argv names its
+  runner or plugin file in the harness directory. On Linux and macOS the
+  worker can read it from the process list. It reveals no channel the
+  worker can open: the channel is anonymous or already taken, and harness
+  files are read-only to a confined worker.
 - **The claim corpus is synthetic** (see `docs/CLAIMS.md`).

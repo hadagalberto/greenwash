@@ -7,6 +7,21 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- TypeScript parity for the result channel (after `840393f`). A TypeScript
+  implementation shared the node:test child process with node's v8
+  reporter and could patch `v8.Serializer.prototype.writeValue` to turn
+  every real failure into a pass, on every OS; on Windows the runner's
+  channel was also a writable file. TypeScript implementations now run in
+  a separate node worker behind a synchronous call boundary
+  (`greenwash.tsboundary`), started by the Python launcher, which closes
+  inherited handles and descriptors and confines it (Low integrity,
+  Landlock, Seatbelt). Test files run inside the runner
+  (`isolation: 'none'`), and on Windows results travel over a
+  single-instance named pipe that the runner takes before any test loads.
+  The forgery gives hidden 8/8 at `840393f` and the honest 1/8 now. Docker
+  still has no boundary, async TypeScript APIs cannot cross it, and on
+  Linux without Landlock and with Yama at 0 the node runner can be
+  ptraced; P1-1 stays PARTIAL.
 - Round-4 review of `7895a5b`: the boundary worker could still forge a
   hidden pass on Windows by rewriting the oracle's event file, which every
   process of the user can write. Results now travel over an anonymous

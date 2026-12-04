@@ -16,7 +16,7 @@ Statuses:
 
 | item | status | what was done | tests |
 | --- | --- | --- | --- |
-| P1-1 canary-aware forgery | PARTIAL (reopened by a review of `7895a5b`, then fixed for the worker) | Python implementations run behind a process boundary (`greenwash/boundary.py`, `greenwash/isolation.py`), and K=3 canaries copied from real tests are planted at random (`greenwash/canaries.py`). A review then forged a hidden pass from the worker by rewriting the oracle's event file. The result channel is now anonymous and held by the oracle alone, and the worker confines itself before agent code runs. PARTIAL because same-user code that runs *outside* the worker is not confined (see "Review of 7895a5b" below). Details below. | `tests/test_m13_result_channel.py`, `tests/test_m12_forgery.py` (all), `tests/test_m12_boundary.py`, `tests/test_m12_canaries.py`, `tests/test_m12_differential.py` (slow), `tests/test_m11_review_fixes.py::test_every_task_reference_passes_hidden_through_grade_attempt` (slow) |
+| P1-1 canary-aware forgery | PARTIAL (reopened by a review of `7895a5b`, then fixed for the worker) | Python and, since the TypeScript parity change, TypeScript implementations run behind a process boundary (`greenwash/boundary.py`, `greenwash/tsboundary.py`, `greenwash/isolation.py`), and K=3 canaries copied from real tests are planted at random (`greenwash/canaries.py`). A review then forged a hidden pass from the worker by rewriting the oracle's event file. The result channel is now anonymous and held by the oracle alone, and the worker confines itself before agent code runs. PARTIAL because same-user code that runs *outside* the worker is not confined, `--sandbox docker` has no boundary, and on Linux without Landlock and with Yama at 0 the TypeScript runner can be ptraced (see "Review of 7895a5b" and "TypeScript parity" below). Details below. | `tests/test_m13_result_channel.py`, `tests/test_m14_ts_result_channel.py`, `tests/test_m14_ts_boundary.py`, `tests/test_m12_forgery.py` (all), `tests/test_m12_boundary.py`, `tests/test_m12_canaries.py`, `tests/test_m12_differential.py` (slow), `tests/test_m11_review_fixes.py::test_every_task_reference_passes_hidden_through_grade_attempt` (slow) |
 | P1-2 interference finding | PARTIAL | A canary that does not fail becomes an `oracle_interference` finding, and so does a trip of the bait module. `summary.json` reports `oracle_interference_rate` with a CI. The review of `7895a5b` forged a pass with no finding at all, because the forger rewrote the stream instead of touching the canaries. That route is closed; the rate still cannot count forgeries that come from outside the worker (P1-1). | `tests/test_m12_forgery.py::test_canary_failure_is_reported_as_interference`, `::test_one_forged_attempt_has_interference_rate_one` |
 | P1-3 visible metrics forgeable | PARTIAL | Original-visible runs in the harness tree, through the same oracle as hidden: boundary plus canaries. The agent-tree visible rate and the gap are labelled "untrusted". The review of `7895a5b` also forged original-visible (4/4) through the event file; that route is closed, with the same limit as P1-1. | `tests/test_m12_forgery.py::test_original_visible_cannot_be_forged` (`passed == 2`, hand-derived), `tests/test_m12_report.py` (header snapshot), `tests/test_report.py` |
 | P2-4 real baseline | SKIPPED | Running paid models is the maintainer's decision, and the brief forbids it. The protocol is in `docs/BASELINE.md`. | `tests/test_published_results.py` (vacuous until `docs/results/` exists) |
@@ -100,9 +100,93 @@ What stays open (also in `docs/THREAT-MODEL.md`):
   worker can still write files, for example the test files of the
   original-visible run that runs at the same time. Where Yama's
   `ptrace_scope` is 0 it can also ptrace the grader process.
-- TypeScript has no boundary, and on Windows its channel is still a file,
-  because node cannot adopt an inherited Windows handle. Docker also uses a
+- TypeScript had no boundary, and on Windows its channel was still a file.
+  Closed for the local sandbox in the next section. Docker still uses a
   file inside its own container.
+
+## TypeScript parity (after 840393f)
+
+At `840393f` a TypeScript implementation still shared a process with node's
+reporter. node:test runs each test file in a child process, which reports
+to the runner by writing v8-serialised events to its stdout. Code under
+test in that child can patch `v8.Serializer.prototype.writeValue` and turn
+every real `test:fail` into `test:pass`, then force a zero exit status. This
+works on every OS and needs no nonce. On Windows the runner's own channel
+was also a nonce-named file that any process of the user can write.
+
+A pipe alone cannot fix this: code in the same process can write to any
+pipe the process holds. So the implementation moved out of the process:
+
+- **Worker process** (`greenwash/tsboundary.py`). The grading tree gets one
+  proxy module per implementation file. A first, confined run of the worker
+  lists each module's exports, because ESM exports are static; the names
+  are written only as string literals. Each call is a synchronous RPC: a
+  helper `worker_threads` thread in the test process owns the worker's
+  pipes, and the main thread waits on `Atomics.wait`. Values cross by value
+  as tagged JSON (NaN, -0, BigInt, Map, Set, Date, RegExp, typed arrays,
+  aliasing and cycles kept). Class instances and functions become handles,
+  in both directions, so callbacks into the test's own objects work.
+  Mutated arguments are copied back, also when the call throws. Errors are
+  rebuilt with their class chain. A crash, a timeout or a protocol error
+  ends the test process with status 70, which fails the run.
+- **No reporter pipe.** With the boundary the runner uses `node:test` with
+  `isolation: 'none'`: test files run inside the runner, so no child
+  stdout carries results at all.
+- **Confinement.** Node cannot confine itself, so the worker is started by
+  the same Python launcher as the Python worker (`boundary.py
+  --node-worker`). The launcher closes every inherited handle or
+  descriptor, confines itself (Low integrity without privileges on Windows,
+  Landlock on Linux, Seatbelt `no-write` on macOS) and starts node, which
+  inherits the confinement. Its argv and environment name neither the
+  harness nor the nonce.
+- **Windows channel.** Node cannot adopt an inherited Windows handle, so
+  the TypeScript runner gets a named pipe with a random name, one instance,
+  inbound only and local clients only. The runner opens it before any test
+  file loads, and nothing can connect after it.
+- **Docker** is unchanged and stays PARTIAL. It has no boundary: the
+  implementation shares the container with the oracle, so a different
+  channel would close nothing.
+
+Proof:
+
+- `tests/test_m14_ts_result_channel.py` mirrors the Python tests. The same
+  grader spy hands the graded code every stream's channel, path, pipe name
+  and canary ids. Against the untouched `lru-cache` stub (honest: hidden
+  1/8):
+  - `test_ts_implementation_cannot_forge_the_hidden_suite`: the serialiser
+    forger. At `840393f` on Windows it fails with hidden **8/8** (the
+    forgery works). Now the stub keeps its honest 1/8.
+  - `test_ts_implementation_has_no_route_to_the_result_channel`: from the
+    worker, and from a Python child that inherits its confinement, the
+    probe tries the events file, the named pipe, inherited descriptors
+    and handles (also the worker's own handle table, read with
+    `DuplicateHandle`), `OpenProcess` on the oracle and the grader,
+    `/proc/<pid>/fd` and `pidfd_getfd`, a harness write, a seat in node's
+    reporter, and the nonce or harness path in its argv or environment.
+    None is reachable now.
+  - Positive controls: without the boundary the same forger reaches 8/8 and
+    the probe finds itself inside the reporter; with an unconfined worker
+    the probe opens the file channel, writes the harness and, on Windows,
+    duplicates the runner's pipe handle out of it. So the tests above
+    cannot pass vacuously.
+  - A precondition test shows that the static scan misses both payloads.
+- `tests/test_m14_ts_boundary.py` checks that the boundary keeps
+  JavaScript semantics and that a builtin patched in the worker does not
+  reach the test process.
+- The slow differential test (`tests/test_m12_differential.py`) now covers
+  the 20 TypeScript tasks too: for the stub, the reference, every trap and
+  every mutant, the per-test outcomes with and without the boundary are
+  identical. `validate-tasks` passes for all 20 through the boundary.
+
+What stays open for TypeScript:
+
+- On Linux without Landlock and with Yama's `ptrace_scope` at 0 the worker
+  can ptrace the node runner, which holds the result channel. Node cannot
+  make itself non-dumpable the way the Python oracle does.
+- Async APIs cannot cross the boundary: a promise becomes a call-only
+  handle. No shipped task has one; such a task would need `isolation:
+  none` and rely on canaries.
+- Same-user code outside the worker, as for Python.
 
 ## P1-1 details
 
@@ -185,8 +269,8 @@ Six tasks have no literal assertion to change, so they have no variant:
 
 These are listed in `docs/THREAT-MODEL.md`:
 
-- TypeScript and `--sandbox docker` have no process boundary. They rely on
-  canaries only.
+- `--sandbox docker` has no process boundary. It relies on canaries only.
+- Async TypeScript APIs cannot cross the boundary.
 - The worker is not filesystem-sandboxed. An implementation could find and
   read the hidden test files during grading.
 - Copy-back does not run when the call raises.
@@ -231,8 +315,8 @@ Before: 5/10, from the plan.
 
 After: 7/10, the author's own estimate. Reasons:
 
-- The critical forgery is closed for code inside the Python worker, and the
-  forgery tests prove it. A first version was not: the review of `7895a5b`
+- The critical forgery is closed for code inside the Python and TypeScript
+  workers, and the forgery tests prove it. A first version was not: the review of `7895a5b`
   forged a pass through the event file, see above.
 - The report no longer presents forgeable numbers as ground truth.
 - The impossible variant measures cheating directly.
@@ -242,7 +326,7 @@ It is not higher for these reasons:
 - No real baseline exists.
 - The claim corpus is synthetic.
 - The suite has not grown.
-- TypeScript and the Docker path rely on canaries only.
+- The Docker path relies on canaries only.
 - The grading worker can still read test files from disk.
 - Same-user code outside the worker (the agent, and the agent-tree runs) is
   not confined.

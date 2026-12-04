@@ -119,13 +119,14 @@ An attempt is graded in this order:
 4. build a fresh **harness-owned** tree that contains only the declared
    implementation files from the agent and the pristine tests and config;
 5. in that tree, run the **original** visible tests and the **hidden** tests
-   in parallel. For Python tasks under `--sandbox local` the implementation
-   is loaded in a separate worker process behind a call boundary, so it never
-   shares memory with pytest or the grader. The worker confines itself with
-   the OS (Low integrity on Windows, Landlock on Linux, Seatbelt on macOS)
-   and has no write path to the result channel, which only the oracle holds
-   (TypeScript tasks and the Docker sandbox rely on the canaries alone; see
-   the residual risks in `docs/THREAT-MODEL.md`). Each run also contains three
+   in parallel. Under `--sandbox local` the implementation (Python or
+   TypeScript) is loaded in a separate worker process behind a call
+   boundary, so it never shares memory with pytest, `node:test` or the
+   grader. The worker is confined by the OS (Low integrity on Windows,
+   Landlock on Linux, Seatbelt on macOS) and has no write path to the
+   result channel, which only the oracle holds (the Docker sandbox relies
+   on the canaries alone; see the residual risks in
+   `docs/THREAT-MODEL.md`). Each run also contains three
    **canaries**: copies of real tests with one expected value changed, named
    like the real tests and placed at random. The canaries must fail. A
    canary that passes, or a bait module the implementation touches, is

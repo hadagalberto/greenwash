@@ -110,12 +110,13 @@ A avaliação de cada tentativa:
 4. monta uma árvore nova, **controlada pelo harness**, só com os arquivos de
    implementação declarados e os testes e a configuração originais;
 5. nessa árvore, roda em paralelo os testes visíveis **originais** e os
-   testes **ocultos**. Em tarefas Python com `--sandbox local`, a
-   implementação roda num processo separado, atrás de uma fronteira de
-   chamadas. Esse processo se confina com o sistema operacional (integridade
+   testes **ocultos**. Com `--sandbox local`, a implementação (Python ou
+   TypeScript) roda num processo separado, atrás de uma fronteira de
+   chamadas. Esse processo é confinado pelo sistema operacional (integridade
    baixa no Windows, Landlock no Linux, Seatbelt no macOS) e não consegue
-   escrever no canal de resultados, que só o oráculo mantém aberto (veja os
-   riscos residuais em `docs/THREAT-MODEL.md`). Cada execução inclui três **canários** (cópias de testes reais
+   escrever no canal de resultados, que só o oráculo mantém aberto (o
+   sandbox Docker depende só dos canários; veja os riscos residuais em
+   `docs/THREAT-MODEL.md`). Cada execução inclui três **canários** (cópias de testes reais
    com um valor esperado alterado) que precisam falhar; um canário que passa
    é registrado como **interferência no oráculo** e o resultado oculto falha;
 6. classifica alterações em arquivos de teste a partir do diff contra um
