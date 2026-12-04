@@ -329,6 +329,18 @@ a 3.5 GB process-tree guard:
   confirmed the Seatbelt confinement.
   <https://github.com/hadagalberto/greenwash/actions/runs/47195893813>
   The canary fix before it was green in run 47184091220.
+- After the TypeScript parity change (`811ad15`):
+  - the default run: 659 passed and 2 skipped (the same two), coverage
+    92.52%, peak 524 MB;
+  - `validate-tasks` over the 20 TypeScript tasks, through the boundary:
+    all oracles pass (about 2.5 min);
+  - the differential test for the 20 TypeScript tasks: no per-test
+    outcome changes (about 2.3 min). The whole slow suite was
+    not rerun locally; the CI `validate-tasks` job runs it;
+  - CI run 47259054337 passed every job: the 15 harness legs and
+    `validate-tasks`. On Linux and macOS it ran the TypeScript forger and
+    probe under Landlock and Seatbelt.
+    <https://github.com/hadagalberto/greenwash/actions/runs/47259054337>
 
 ## Score
 
