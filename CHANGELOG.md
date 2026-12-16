@@ -7,6 +7,10 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- Raise dependency floors past known advisories: `Jinja2>=3.1.6` (five
+  advisories in 3.1.0-3.1.5, including sandbox escapes and `xmlattr`
+  injection), and in `dev` `pillow>=13.0` and `pytest>=9.0.3`
+  (CVE-2025-71176). Older versions still satisfied the old floors.
 - TypeScript parity for the result channel (after `840393f`). A TypeScript
   implementation shared the node:test child process with node's v8
   reporter and could patch `v8.Serializer.prototype.writeValue` to turn
