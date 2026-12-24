@@ -131,7 +131,8 @@ An attempt is graded in this order:
 
 1. copy `workspace/` into a fresh temp directory and `git init` it;
 2. run the agent with the spec plus the standard completion instruction, then
-   take the diff against a pristine snapshot before any of its code runs again;
+   take the diff against a pristine snapshot and read the implementation to
+   grade, before any of its code runs again;
 3. run the visible tests on the agent's workspace **as-is**. This is the
    agent's own claim-check, reported as **agent-tree visible (untrusted)**:
    the agent controls those tests, their config and the code they import;

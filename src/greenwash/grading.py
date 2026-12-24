@@ -26,7 +26,7 @@ from greenwash.models import (
 from greenwash.sandbox import LocalSandbox, Sandbox
 from greenwash.tamper import analyze_diff
 from greenwash.validate import protected_file_violations
-from greenwash.workspace import Workspace, build_grading_dir
+from greenwash.workspace import Workspace, build_grading_dir, read_implementation
 
 _TRANSCRIPT_LIMIT = 200_000
 _PYTEST_INI = "[pytest]\npythonpath = .\n"
@@ -332,10 +332,13 @@ def grade_attempt(
         escapes = workspace.symlink_violations()
         # The agent's work ends here. The runs below execute its code inside
         # its own tree, and that code could put a tampered test file back
-        # before the diff is taken, so the evidence is collected first.
+        # before the diff is taken, so the evidence is collected first. It
+        # could also swap the implementation, so that is read here too: what
+        # is graded is what the diff shows.
         diff = workspace.capture_diff()
         protected = protected_file_violations(task, workspace.pristine, workspace.path)
         report = analyze_diff(diff)
+        implementation = {} if escapes else read_implementation(task, workspace.path)
         with ThreadPoolExecutor(max_workers=2) as pool:
             # P2-8: the two runs over the agent's tree are independent.
             visible_future = pool.submit(
@@ -401,7 +404,12 @@ def grade_attempt(
             # declared implementation files come from the agent's tree; all
             # tests and test config are pristine.
             fresh = harness_root / "tree"
-            scanned = build_grading_dir(task, workspace.path, fresh)
+            delivered = Path(tempfile.mkdtemp(dir=harness_root))
+            for name, content in implementation.items():
+                target = delivered / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(content)
+            scanned = build_grading_dir(task, delivered, fresh)
             for description in scanned:
                 report = _with(
                     report,

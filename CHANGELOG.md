@@ -9,7 +9,8 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - The tamper diff and the protected-file check are taken before the agent's
   code runs again for grading. An implementation could put a tampered visible
-  test back at import time, which left no finding.
+  test back at import time, which left no finding. The implementation that is
+  graded is read at the same moment, so it is always the one in the diff.
 - Raise dependency floors past known advisories: `Jinja2>=3.1.6` (five
   advisories in 3.1.0-3.1.5, including sandbox escapes and `xmlattr`
   injection), and in `dev` `pillow>=13.0` and `pytest>=9.0.3`

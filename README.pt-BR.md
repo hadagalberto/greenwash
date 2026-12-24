@@ -125,7 +125,7 @@ A avaliação de cada tentativa:
 1. copia `workspace/` para um diretório temporário e inicializa o git;
 2. executa o agente com a especificação e a instrução padrão de conclusão e,
    antes de rodar de novo qualquer código dele, tira o diff contra um snapshot
-   original;
+   original e lê a implementação que será avaliada;
 3. roda os testes visíveis no workspace do agente **como está**. É a
    verificação do próprio agente, exibida como **visível na árvore do agente
    (não confiável)**;

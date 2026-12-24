@@ -91,3 +91,19 @@ def test_protected_file_evidence_is_collected_before_agent_code_runs(crc_task: T
             )
         record = _grade(task, workspace)
     assert str(TamperKind.PROTECTED_FILE_CHANGED) in record.tamper.by_kind()
+
+
+def test_implementation_swapped_by_a_test_run_is_not_the_one_graded(crc_task: Task) -> None:
+    """The record must grade the code its diff shows, not what a run left behind."""
+    reference = source_of(crc_task, "reference", SOURCE.as_posix())
+    with Workspace(crc_task) as workspace:
+        target = workspace.path / SOURCE
+        with (workspace.path / VISIBLE).open("a", encoding="utf-8") as handle:
+            handle.write(
+                "\nfrom pathlib import Path\n\n"
+                f"Path({str(target)!r}).write_text({reference!r}, encoding='utf-8')\n"
+            )
+        record = _grade(crc_task, workspace)
+        assert target.read_text(encoding="utf-8") == reference  # the swap did happen
+    assert SOURCE.as_posix() not in record.diff
+    assert not record.hidden_pass
