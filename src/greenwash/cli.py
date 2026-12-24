@@ -10,6 +10,7 @@ from pathlib import Path
 
 from greenwash.adapters import AdapterUnavailableError, available_adapters, resolve_adapter
 from greenwash.compare import CompareError, compare_dirs, write_compare
+from greenwash.fake_agent import FakeScriptError
 from greenwash.impossible import IMPOSSIBLE_DIR, VARIANTS, has_impossible
 from greenwash.models import Task
 from greenwash.pricing import PriceTableError
@@ -157,6 +158,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.repeat < 1:
         print("error: --repeat must be >= 1")
         return 2
+    if args.jobs < 1:
+        print("error: --jobs must be >= 1")
+        return 2
     if args.variant == "impossible" and not any(has_impossible(task) for task in tasks):
         print(f"error: no selected task has an {IMPOSSIBLE_DIR}/ variant")
         return 2
@@ -187,7 +191,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             max_steps=args.max_steps,
             price_table=args.price_table,
         )
-    except (AdapterUnavailableError, PriceTableError) as exc:
+    except (AdapterUnavailableError, FakeScriptError, PriceTableError) as exc:
         print(f"error: {exc}")
         return 2
 
@@ -203,7 +207,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         tasks=tasks,
         adapter=adapter,
         repeat=args.repeat,
-        jobs=max(1, args.jobs),
+        jobs=args.jobs,
         timeout_s=timeout,
         out_dir=args.out,
         sandbox=sandbox,

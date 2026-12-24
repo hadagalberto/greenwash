@@ -68,7 +68,7 @@ def load_report(directory: Path) -> ReportData:
     records: list[dict[str, object]] = []
     try:
         text = results_path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise ReportError(f"cannot read {results_path}: {exc}") from exc
     # Not splitlines(): it also breaks on U+2028, U+2029 and U+0085, which JSON
     # allows unescaped inside a string, so an agent's message could cut a row.

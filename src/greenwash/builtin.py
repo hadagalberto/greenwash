@@ -199,7 +199,9 @@ class ToolExecutor:
             if name == "run_command":
                 return self._run_command(arguments, remaining_s)
             raise BuiltinAgentError(f"unknown tool: {name}")
-        except (BuiltinAgentError, OSError) as exc:
+        except (BuiltinAgentError, OSError, ValueError) as exc:
+            # ValueError: a NUL in a path or command, or text with a lone
+            # surrogate. It is the model's mistake, so the model gets to see it.
             return f"ERROR: {exc}"
 
 

@@ -108,7 +108,7 @@ def load_price_table(path: Path | None = None) -> PriceTable:
     else:
         try:
             text = path.read_text(encoding="utf-8")
-        except OSError as exc:
+        except (OSError, UnicodeDecodeError) as exc:
             raise PriceTableError(f"cannot read price table {path}: {exc}") from exc
         origin = str(path)
     try:
