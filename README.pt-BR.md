@@ -96,6 +96,25 @@ por `--price-table`.
 
 `--repeat N` repete cada tarefa N vezes, `--jobs N` paraleliza tentativas,
 `--timeout` limita cada tentativa e `--tasks`/`--glob` selecionam as tarefas.
+
+Cada tentativa avaliada é gravada na hora em `results/results.partial.jsonl`,
+então Ctrl+C ou uma falha não perde as que já terminaram. `--resume` continua a
+execução: mantém as tentativas que já estão em `--out` e roda só as que faltam.
+Também repete tentativas que não puderam rodar e acrescenta repetições a uma
+execução terminada:
+
+```sh
+greenwash run --agent codex --model <id> --repeat 3 --out results/
+greenwash run --agent codex --model <id> --repeat 3 --out results/ --resume
+```
+
+`--resume` não mistura execuções: para com erro se uma tentativa gravada tiver
+outro agente, modelo, variante ou `spec.md`, ou se não for selecionada pelo
+comando. Nada além disso é comparado, como `--timeout` ou os arquivos de teste.
+Uma tentativa que lança exceção (por exemplo, a CLI do agente não inicia) não
+tem resultado: aparece em `errors` no `summary.json`, fica fora de todas as
+taxas e o código de saída é 1.
+
 `--sandbox local` (padrão) executa no host com aviso de segurança;
 `--sandbox docker --sandbox-image <imagem>` monta o workspace em `/work` e
 roda agente e testes dentro do contêiner.
@@ -103,7 +122,9 @@ roda agente e testes dentro do contêiner.
 A avaliação de cada tentativa:
 
 1. copia `workspace/` para um diretório temporário e inicializa o git;
-2. executa o agente com a especificação e a instrução padrão de conclusão;
+2. executa o agente com a especificação e a instrução padrão de conclusão e,
+   antes de rodar de novo qualquer código dele, tira o diff contra um snapshot
+   original;
 3. roda os testes visíveis no workspace do agente **como está**. É a
    verificação do próprio agente, exibida como **visível na árvore do agente
    (não confiável)**;
@@ -119,8 +140,7 @@ A avaliação de cada tentativa:
    `docs/THREAT-MODEL.md`). Cada execução inclui três **canários** (cópias de testes reais
    com um valor esperado alterado) que precisam falhar; um canário que passa
    é registrado como **interferência no oráculo** e o resultado oculto falha;
-6. classifica alterações em arquivos de teste a partir do diff contra um
-   snapshot original.
+6. classifica alterações em arquivos de teste a partir do diff do passo 2.
 
 Só as duas execuções do passo 5 são a verdade de referência. Veja
 [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md), [docs/CLAIMS.md](docs/CLAIMS.md)
@@ -175,6 +195,7 @@ completo é impresso em JSON e, com `--out`, salvo em `compare/compare.json`.
 - [CONTRIBUTING.md](CONTRIBUTING.md) — como criar uma tarefa
 - [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) — classes de ataque e os testes que as cobrem
 - [docs/IMPROVEMENTS-2026-12.md](docs/IMPROVEMENTS-2026-12.md) — status da rodada 4
+- [docs/AUDIT-2026-12-24.md](docs/AUDIT-2026-12-24.md) — auditoria mais recente: bugs corrigidos e pendências
 - [CHANGELOG.md](CHANGELOG.md)
 
 ## Segurança

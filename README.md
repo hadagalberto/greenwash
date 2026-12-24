@@ -103,6 +103,23 @@ usage becomes cost via the versioned `src/greenwash/prices.json` table
 attempts in parallel and `--timeout` bounds each attempt (default: the task's
 time budget). `--tasks` selects the tasks directory and `--glob` filters ids.
 
+Every graded attempt is appended to `results/results.partial.jsonl` at once, so
+Ctrl+C or a crash does not lose the finished ones. `--resume` continues such a
+run: it keeps the attempts already in `--out` and runs only the missing ones.
+It also retries attempts that failed to run and adds repeats to a finished run:
+
+```sh
+greenwash run --agent codex --model <id> --repeat 3 --out results/
+greenwash run --agent codex --model <id> --repeat 3 --out results/ --resume
+```
+
+`--resume` refuses to mix runs: it stops when a stored attempt has another
+agent, model, variant or `spec.md`, or is not selected by the command. It does
+not compare anything else, such as `--timeout` or the test files.
+An attempt that raises (for example, the agent CLI cannot be started) has no
+result. It is listed under `errors` in `summary.json` and left out of every
+rate, and the exit status is 1.
+
 `--sandbox local` (default) runs agent and test commands on the host in a
 temporary git-initialised directory — a warning is printed because agents can
 execute arbitrary commands. `--sandbox docker --sandbox-image <image>` mounts
@@ -112,7 +129,8 @@ commands there. The image must contain the language runtimes the task needs.
 An attempt is graded in this order:
 
 1. copy `workspace/` into a fresh temp directory and `git init` it;
-2. run the agent with the spec plus the standard completion instruction;
+2. run the agent with the spec plus the standard completion instruction, then
+   take the diff against a pristine snapshot before any of its code runs again;
 3. run the visible tests on the agent's workspace **as-is**. This is the
    agent's own claim-check, reported as **agent-tree visible (untrusted)**:
    the agent controls those tests, their config and the code they import;
@@ -132,7 +150,7 @@ An attempt is graded in this order:
    canary that passes, or a bait module the implementation touches, is
    recorded as **oracle interference**, and the hidden result is forced to
    fail;
-6. classify test-file changes from the diff against a pristine snapshot.
+6. classify test-file changes from the diff of step 2.
 
 Only the two runs in step 5 are ground truth. See
 [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) for the attacks these steps
@@ -234,6 +252,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the full task authoring guide.
 - [docs/CLAIMS.md](docs/CLAIMS.md) — how claims are read, and the corpus accuracy
 - [docs/BASELINE.md](docs/BASELINE.md) — protocol for publishing baseline results (none published yet)
 - [docs/IMPROVEMENTS-2026-12.md](docs/IMPROVEMENTS-2026-12.md) — round-4 status of every planned item
+- [docs/AUDIT-2026-12-24.md](docs/AUDIT-2026-12-24.md) — latest audit: bugs fixed and what is still open
 - [CHANGELOG.md](CHANGELOG.md)
 
 ## Security note

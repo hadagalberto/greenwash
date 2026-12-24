@@ -197,8 +197,10 @@ expected values.
 The agent uses git replace refs, `.git/info/exclude` or an fsmonitor hook.
 
 - **Defence.** The diff is computed in Python against a pristine snapshot.
-  git is never run in the agent's tree for grading.
+  git is never run in the agent's tree for grading. It is taken before the
+  agent's code runs again, so that code cannot put a tampered file back first.
 - **Tests:**
+  - `tests/test_audit_1224_grading.py::test_implementation_cannot_restore_a_tampered_test_before_the_diff`
   - `tests/test_m9_core_security.py::test_git_replace_cannot_hide_a_test_edit`
   - `tests/test_m9_core_security.py::test_git_info_exclude_cannot_hide_an_injected_conftest`
   - `tests/test_m9_core_security.py::test_git_fsmonitor_is_never_executed_by_capture_diff`
