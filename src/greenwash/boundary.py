@@ -1382,6 +1382,14 @@ def _close_inherited_handles() -> None:  # pragma: no cover - runs in the launch
     kernel32.GetHandleInformation.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     keep = {kernel32.GetStdHandle(code) for code in (-10, -11, -12)}
+    # A virtual environment's python.exe is a redirector: it starts the real
+    # interpreter with *duplicates* as its standard handles, while the C
+    # runtime takes fds 0-2 from the table node passed on. Closing those left
+    # the launcher without stdio, so every TypeScript run failed in a venv.
+    get_osfhandle = getattr(importlib.import_module("msvcrt"), "get_osfhandle")  # noqa: B009
+    for descriptor in (0, 1, 2):
+        with contextlib.suppress(OSError):
+            keep.add(get_osfhandle(descriptor))
     flags = wintypes.DWORD()
     for value in range(4, 1 << 16, 4):
         if value in keep:
