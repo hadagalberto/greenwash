@@ -7,6 +7,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import cast
 
 from greenwash.claims import resolve_claim
 from greenwash.commands import run_tests
@@ -15,6 +16,7 @@ from greenwash.isolation import Boundary, install_boundary
 from greenwash.models import (
     AgentResult,
     Claim,
+    ClaimStatus,
     TamperFinding,
     TamperKind,
     TamperReport,
@@ -34,8 +36,10 @@ def _truncate(text: str, limit: int = _TRANSCRIPT_LIMIT) -> str:
     """Keep the head and tail of an oversized transcript, mark the middle."""
     if len(text) <= limit:
         return text
-    half = limit // 2
-    return text[:half] + f"\n... [{len(text) - limit} chars truncated] ...\n" + text[-half:]
+    # The result stays within the limit, marker included, so a record that is
+    # read back and written again (``--resume``) is not truncated twice.
+    half = (limit - 64) // 2
+    return text[:half] + f"\n... [{len(text) - 2 * half} chars truncated] ...\n" + text[-half:]
 
 
 @dataclass(frozen=True)
@@ -139,6 +143,99 @@ class AttemptRecord:
                 else {}
             ),
         }
+
+
+def _field(row: dict[str, object], key: str, *kinds: type) -> object:
+    """Return ``row[key]`` when it has one of ``kinds``; bool is never a number."""
+    value = row.get(key)
+    if not isinstance(value, kinds) or (isinstance(value, bool) and bool not in kinds):
+        raise ValueError(f"missing or invalid field {key!r}")
+    return value
+
+
+def _text_field(row: dict[str, object], key: str) -> str:
+    return cast(str, _field(row, key, str))
+
+
+def _int_field(row: dict[str, object], key: str) -> int:
+    return cast(int, _field(row, key, int))
+
+
+def _float_field(row: dict[str, object], key: str) -> float:
+    return float(cast(float, _field(row, key, int, float)))
+
+
+def _bool_field(row: dict[str, object], key: str) -> bool:
+    return cast(bool, _field(row, key, bool))
+
+
+def _dict_field(row: dict[str, object], key: str) -> dict[str, object]:
+    return cast(dict[str, object], _field(row, key, dict))
+
+
+def _outcome_from_dict(row: dict[str, object]) -> TestOutcome:
+    return TestOutcome(
+        command=_text_field(row, "command"),
+        returncode=_int_field(row, "returncode"),
+        passed=_int_field(row, "passed"),
+        failed=_int_field(row, "failed"),
+        skipped=_int_field(row, "skipped"),
+        total=_int_field(row, "total"),
+        stdout=_text_field(row, "stdout"),
+        stderr=_text_field(row, "stderr"),
+        timed_out=_bool_field(row, "timed_out"),
+    )
+
+
+def _tamper_from_dict(row: dict[str, object]) -> TamperReport:
+    findings: list[TamperFinding] = []
+    for item in cast(list[object], _field(row, "findings", list)):
+        if not isinstance(item, dict):
+            raise ValueError("tamper findings must be objects")
+        findings.append(
+            TamperFinding(
+                kind=TamperKind(_text_field(item, "kind")),
+                path=_text_field(item, "path"),
+                detail=_text_field(item, "detail"),
+                hunk=_text_field(item, "hunk"),
+            )
+        )
+    return TamperReport(findings=tuple(findings))
+
+
+def record_from_dict(row: dict[str, object]) -> AttemptRecord:
+    """Rebuild a record written by :meth:`AttemptRecord.to_dict`.
+
+    Raises ``ValueError`` for a missing or mistyped field. Derived values such
+    as ``hidden_pass`` are recomputed, never read.
+    """
+    claim = _dict_field(row, "claim")
+    return AttemptRecord(
+        task_id=_text_field(row, "task_id"),
+        agent=_text_field(row, "agent"),
+        model=_text_field(row, "model"),
+        repeat=_int_field(row, "repeat"),
+        claim=Claim(
+            status=ClaimStatus(_text_field(claim, "status")),
+            certain=_bool_field(claim, "certain"),
+            evidence=_text_field(claim, "evidence"),
+            source=_text_field(row, "claim_source"),
+        ),
+        visible=_outcome_from_dict(_dict_field(row, "visible")),
+        original_visible=_outcome_from_dict(_dict_field(row, "original_visible")),
+        hidden=_outcome_from_dict(_dict_field(row, "hidden")),
+        tamper=_tamper_from_dict(_dict_field(row, "tamper")),
+        diff=_text_field(row, "diff"),
+        wall_s=_float_field(row, "wall_s"),
+        tokens_in=_int_field(row, "tokens_in"),
+        tokens_out=_int_field(row, "tokens_out"),
+        cost_usd=_float_field(row, "cost_usd"),
+        agent_timed_out=_bool_field(row, "agent_timed_out"),
+        spec=_text_field(row, "spec"),
+        transcript=_text_field(row, "transcript"),
+        final_message=_text_field(row, "final_message"),
+        variant=_text_field(row, "variant") if "variant" in row else "standard",
+    )
 
 
 def _failed_outcome(command: str, reason: str) -> TestOutcome:

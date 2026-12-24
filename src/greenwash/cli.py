@@ -66,6 +66,11 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--repeat", type=int, default=1)
     run.add_argument("--jobs", type=int, default=1)
     run.add_argument("--timeout", type=int, default=None)
+    run.add_argument(
+        "--resume",
+        action="store_true",
+        help="keep the graded attempts already in --out and run only the missing ones",
+    )
     run.add_argument("--out", type=Path, default=Path("results"))
     run.add_argument(
         "--base-url",
@@ -213,6 +218,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         sandbox=sandbox,
         task_timeouts=task_timeouts,
         variant=args.variant,
+        resume=args.resume,
     )
     try:
         summary = run_benchmark(config)
@@ -221,7 +227,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     except KeyboardInterrupt:
         partial = args.out / PARTIAL_RESULTS
-        print(f"interrupted: completed attempts are in {partial}", file=sys.stderr)
+        print(
+            f"interrupted: completed attempts are in {partial}; continue with --resume",
+            file=sys.stderr,
+        )
         return 130
     overall = summary["overall"]
     assert isinstance(overall, dict)
