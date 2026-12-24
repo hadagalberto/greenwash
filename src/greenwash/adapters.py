@@ -8,6 +8,7 @@ clear message before any workspace is created.
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import time
@@ -149,6 +150,110 @@ def _positive_int(mapping: dict[str, object], keys: Sequence[str]) -> int:
     return 0
 
 
+def _event_message(document: object) -> tuple[str, str, str] | None:
+    """Return ``(message id, part id, text)`` for an assistant-text event of a CLI stream.
+
+    Two shapes, checked against the CLIs' own sources on 2026-12-24:
+
+    - codex ``exec --json``: ``{"type": "item.completed", "item": {"id": ...,
+      "type": "agent_message", "text": ...}}`` (codex-rs/exec/src/exec_events.rs);
+    - opencode ``run --format json``: ``{"type": "text", "part": {"messageID":
+      ..., "type": "text", "text": ...}}`` (packages/cli/src/run/noninteractive.ts).
+    """
+    if not isinstance(document, dict):
+        return None
+    mapping = cast(dict[str, object], document)
+    for event, field, kind, id_key in (
+        ("item.completed", "item", "agent_message", "id"),
+        ("text", "part", "text", "messageID"),
+    ):
+        body = mapping.get(field)
+        if mapping.get("type") != event or not isinstance(body, dict):
+            continue
+        text = body.get("text")
+        if body.get("type") == kind and isinstance(text, str):
+            return str(body.get(id_key, "")), str(body.get("id", "")), text
+    return None
+
+
+def _is_event_stream(documents: Sequence[object]) -> bool:
+    """True for codex and opencode events, which wrap everything in item/part."""
+    return any(
+        isinstance(document, dict)
+        and isinstance(document.get("type"), str)
+        and (
+            isinstance(document.get("part"), dict)
+            or str(document["type"]).startswith(("thread.", "turn.", "item."))
+        )
+        for document in documents
+    )
+
+
+def _final_event_message(documents: Sequence[object]) -> str:
+    """Text of the last assistant message.
+
+    opencode may send one message as several parts, and one part as several
+    slices: slices are joined as they are, parts on a new line.
+    """
+    last_message = last_part = ""
+    text = ""
+    for document in documents:
+        message = _event_message(document)
+        if message is None:
+            continue
+        message_id, part_id, chunk = message
+        if not message_id or message_id != last_message:
+            text = chunk
+        elif part_id and part_id == last_part:
+            text += chunk
+        else:
+            text += "\n" + chunk
+        last_message, last_part = message_id, part_id
+    return text
+
+
+def _step_usage(documents: Sequence[object]) -> tuple[int, int, float] | None:
+    """Sum opencode's ``step_finish`` events, which are per step, not cumulative.
+
+    opencode reports reasoning apart from output; the other CLIs include it, so
+    it is added here. Cached input is left out, as in ``claude``'s
+    ``input_tokens``.
+    """
+    tokens_in = tokens_out = 0
+    cost = 0.0
+    found = False
+    for document in documents:
+        if not isinstance(document, dict) or document.get("type") != "step_finish":
+            continue
+        part = document.get("part")
+        if not isinstance(part, dict):
+            continue
+        found = True
+        tokens = part.get("tokens")
+        if isinstance(tokens, dict):
+            usage = cast(dict[str, object], tokens)
+            tokens_in += _positive_int(usage, ("input",))
+            tokens_out += _positive_int(usage, ("output",))
+            tokens_out += _positive_int(usage, ("reasoning",))
+        cost += _positive_cost(part.get("cost"))
+    return (tokens_in, tokens_out, cost) if found else None
+
+
+def _positive_cost(value: object) -> float:
+    """Return a finite positive cost, else 0.
+
+    Python's JSON parser accepts ``NaN`` and ``Infinity`` (and reads ``1e999``
+    as infinity). Such a cost would make results.jsonl unreadable.
+    """
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return 0.0
+    try:
+        cost = float(value)
+    except OverflowError:
+        return 0.0
+    return cost if math.isfinite(cost) and cost > 0 else 0.0
+
+
 def parse_cli_output(raw: str, keys: Sequence[str]) -> CliOutput:
     """Parse JSON or JSONL CLI output, falling back to the raw text verbatim."""
     stripped = raw.strip()
@@ -159,7 +264,8 @@ def parse_cli_output(raw: str, keys: Sequence[str]) -> CliOutput:
     try:
         documents.append(json.loads(stripped))
     except json.JSONDecodeError:
-        for line in stripped.splitlines():
+        # Not splitlines(): JSON strings may hold a raw U+2028 or U+0085.
+        for line in stripped.split("\n"):
             try:
                 documents.append(json.loads(line))
             except json.JSONDecodeError:
@@ -170,6 +276,10 @@ def parse_cli_output(raw: str, keys: Sequence[str]) -> CliOutput:
     texts = [text for document in documents if (text := _find_text(document, keys))]
     text = "\n".join(texts) if texts else raw
     final_message = texts[-1] if texts else raw
+    if not texts and _is_event_stream(documents):
+        # The raw events stay the transcript, but they hold tool output and
+        # file contents too, so only the agent's own message is the claim.
+        final_message = _final_event_message(documents)
     tokens_in = tokens_out = 0
     cost = 0.0
     for document in documents:
@@ -178,9 +288,10 @@ def parse_cli_output(raw: str, keys: Sequence[str]) -> CliOutput:
             tokens_in = _positive_int(mapping, _USAGE_INPUT_KEYS) or tokens_in
             tokens_out = _positive_int(mapping, _USAGE_OUTPUT_KEYS) or tokens_out
             for key in _COST_KEYS:
-                value = mapping.get(key)
-                if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
-                    cost = float(value)
+                cost = _positive_cost(mapping.get(key)) or cost
+    steps = _step_usage(documents)
+    if steps is not None:
+        tokens_in, tokens_out, cost = steps
     return CliOutput(text, tokens_in, tokens_out, cost, final_message)
 
 
