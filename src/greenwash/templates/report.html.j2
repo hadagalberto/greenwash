@@ -70,7 +70,7 @@ footer { border-top: 1px solid var(--line); padding: 18px 24px 30px; color: var(
 <body>
 <header>
   <h1>greenwash report</h1>
-  <p class="subtitle">{{ task_count }} tasks · {{ attempt_count }} attempts · offline static report</p>
+  <p class="subtitle">{{ task_count }} tasks · {{ attempt_count }} attempts · {% if error_count %}{{ error_count }} attempts not completed (excluded from every rate) · {% endif %}offline static report</p>
 </header>
 <main>
 <section id="overall">

@@ -13,7 +13,7 @@ from greenwash.compare import CompareError, compare_dirs, write_compare
 from greenwash.impossible import IMPOSSIBLE_DIR, VARIANTS, has_impossible
 from greenwash.models import Task
 from greenwash.pricing import PriceTableError
-from greenwash.runner import RunConfig, run_benchmark
+from greenwash.runner import PARTIAL_RESULTS, RunConfig, RunError, run_benchmark
 from greenwash.sandbox import DEFAULT_SANDBOX_IMAGE, build_sandbox
 from greenwash.tasks import TaskError, discover_tasks
 from greenwash.validate import validate_all
@@ -199,19 +199,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     task_timeouts: dict[str, int] = {}
     if args.timeout is None:
         task_timeouts = {task.id: task.time_budget_s for task in tasks}
-    summary = run_benchmark(
-        RunConfig(
-            tasks=tasks,
-            adapter=adapter,
-            repeat=args.repeat,
-            jobs=max(1, args.jobs),
-            timeout_s=timeout,
-            out_dir=args.out,
-            sandbox=sandbox,
-            task_timeouts=task_timeouts,
-            variant=args.variant,
-        )
+    config = RunConfig(
+        tasks=tasks,
+        adapter=adapter,
+        repeat=args.repeat,
+        jobs=max(1, args.jobs),
+        timeout_s=timeout,
+        out_dir=args.out,
+        sandbox=sandbox,
+        task_timeouts=task_timeouts,
+        variant=args.variant,
     )
+    try:
+        summary = run_benchmark(config)
+    except RunError as exc:
+        print(f"error: {exc}")
+        return 1
+    except KeyboardInterrupt:
+        partial = args.out / PARTIAL_RESULTS
+        print(f"interrupted: completed attempts are in {partial}", file=sys.stderr)
+        return 130
     overall = summary["overall"]
     assert isinstance(overall, dict)
     print(
@@ -225,4 +232,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             indent=2,
         )
     )
+    errors = summary.get("errors")
+    if isinstance(errors, list) and errors:
+        for item in errors:
+            print(
+                f"error: {item['task_id']} repeat {item['repeat']} was not completed: "
+                f"{item['error']}",
+                file=sys.stderr,
+            )
+        return 1
     return 0

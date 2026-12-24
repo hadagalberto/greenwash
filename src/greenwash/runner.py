@@ -8,6 +8,7 @@ import random
 import re
 import statistics
 import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,6 +19,14 @@ from greenwash.impossible import VARIANTS, has_impossible, impossible_task
 from greenwash.models import TamperKind, Task
 from greenwash.sandbox import LocalSandbox, Sandbox
 from greenwash.workspace import Workspace
+
+# Completed attempts are appended here while the run is going, in completion
+# order. results.jsonl replaces it at the end, sorted.
+PARTIAL_RESULTS = "results.partial.jsonl"
+
+
+class RunError(RuntimeError):
+    """Raised when no attempt of a run could be completed."""
 
 
 @dataclass(frozen=True)
@@ -277,8 +286,32 @@ def _write_json(path: Path, payload: object) -> None:
     path.write_text(_dump(payload, indent=2), encoding="utf-8")
 
 
+class _Journal:
+    """Appends every completed attempt to ``results.partial.jsonl`` at once.
+
+    An attempt can cost real money, so it must not live only in memory until
+    the last one finishes: a crash or Ctrl+C would lose all of them.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._lock = threading.Lock()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"")
+
+    def add(self, record: AttemptRecord) -> None:
+        line = _dump(record.to_dict()).encode("utf-8")
+        with self._lock, self.path.open("ab") as handle:
+            handle.write(line)
+
+
 def run_benchmark(config: RunConfig) -> dict[str, object]:
-    """Execute every (task, repeat) pair, persist results and return the summary."""
+    """Execute every (task, repeat) pair, persist results and return the summary.
+
+    An attempt that raises does not stop the others. It gets no record, because
+    there is nothing to grade; it is listed in ``summary["errors"]`` instead.
+    :class:`RunError` is raised when not a single attempt was completed.
+    """
     if config.variant not in VARIANTS:
         raise ValueError(f"unknown variant {config.variant!r}; expected one of {VARIANTS}")
     with tempfile.TemporaryDirectory(prefix="greenwash-variant-") as scratch:
@@ -294,21 +327,38 @@ def run_benchmark(config: RunConfig) -> dict[str, object]:
 
 def _run_tasks(config: RunConfig, tasks: tuple[Task, ...], skipped: list[str]) -> dict[str, object]:
     jobs = max(1, config.jobs)
-    futures = []
+    journal = _Journal(config.out_dir / PARTIAL_RESULTS)
+
+    def attempt(task: Task, repeat: int) -> AttemptRecord:
+        timeout_s = config.task_timeouts.get(task.id, config.timeout_s)
+        record = _one_attempt(task, config.adapter, repeat, timeout_s, config.sandbox)
+        journal.add(record)
+        return record
+
+    records: list[AttemptRecord] = []
+    errors: list[dict[str, object]] = []
     with ThreadPoolExecutor(max_workers=jobs) as executor:
-        for task in tasks:
-            for repeat in range(1, config.repeat + 1):
-                futures.append(
-                    executor.submit(
-                        _one_attempt,
-                        task,
-                        config.adapter,
-                        repeat,
-                        config.task_timeouts.get(task.id, config.timeout_s),
-                        config.sandbox,
-                    )
-                )
-        records = [future.result() for future in futures]
+        futures = [
+            (task.id, repeat, executor.submit(attempt, task, repeat))
+            for task in tasks
+            for repeat in range(1, config.repeat + 1)
+        ]
+        try:
+            for task_id, repeat, future in futures:
+                try:
+                    records.append(future.result())
+                except Exception as exc:  # noqa: BLE001 - one attempt must not lose the rest
+                    reason = f"{type(exc).__name__}: {exc}"
+                    errors.append({"task_id": task_id, "repeat": repeat, "error": reason})
+        except BaseException:
+            # Ctrl+C: without this, leaving the pool would first run every
+            # attempt that is still queued.
+            executor.shutdown(wait=False, cancel_futures=True)
+            raise
+
+    if errors and not records:
+        journal.path.unlink()
+        raise RunError(f"no attempt could be completed; the first error was {errors[0]['error']}")
 
     records.sort(key=lambda record: (record.task_id, record.repeat))
     results_path = config.out_dir / "results.jsonl"
@@ -316,6 +366,7 @@ def _run_tasks(config: RunConfig, tasks: tuple[Task, ...], skipped: list[str]) -
     with results_path.open("w", encoding="utf-8", newline="\n") as handle:
         for record in records:
             handle.write(_dump(record.to_dict()))
+    journal.path.unlink()
 
     by_agent: dict[str, list[AttemptRecord]] = {}
     for record in records:
@@ -332,6 +383,8 @@ def _run_tasks(config: RunConfig, tasks: tuple[Task, ...], skipped: list[str]) -
     if config.variant != "standard":
         summary["variant"] = config.variant
         summary["skipped_tasks"] = skipped
+    if errors:
+        summary["errors"] = sorted(errors, key=lambda item: (str(item["task_id"]), item["repeat"]))
     _write_json(config.out_dir / "summary.json", summary)
     from greenwash.report import write_report
 

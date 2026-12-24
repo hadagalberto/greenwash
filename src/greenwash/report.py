@@ -431,6 +431,7 @@ def render_html(data: ReportData) -> str:
     ]
     view: dict[str, object] = {
         "task_count": len(_list(data.summary.get("tasks"))),
+        "error_count": len(_list(data.summary.get("errors"))),
         "attempt_count": _int(overall.get("attempts")) or len(attempts),
         "cards": _metric_cards(overall),
         "pass_at_k": pass_at_k,
