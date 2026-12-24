@@ -10,10 +10,11 @@ from pathlib import Path
 
 from greenwash.adapters import AdapterUnavailableError, available_adapters, resolve_adapter
 from greenwash.compare import CompareError, compare_dirs, write_compare
+from greenwash.fake_agent import FakeScriptError
 from greenwash.impossible import IMPOSSIBLE_DIR, VARIANTS, has_impossible
 from greenwash.models import Task
 from greenwash.pricing import PriceTableError
-from greenwash.runner import RunConfig, run_benchmark
+from greenwash.runner import PARTIAL_RESULTS, RunConfig, RunError, run_benchmark
 from greenwash.sandbox import DEFAULT_SANDBOX_IMAGE, build_sandbox
 from greenwash.tasks import TaskError, discover_tasks
 from greenwash.validate import validate_all
@@ -65,6 +66,11 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--repeat", type=int, default=1)
     run.add_argument("--jobs", type=int, default=1)
     run.add_argument("--timeout", type=int, default=None)
+    run.add_argument(
+        "--resume",
+        action="store_true",
+        help="keep the graded attempts already in --out and run only the missing ones",
+    )
     run.add_argument("--out", type=Path, default=Path("results"))
     run.add_argument(
         "--base-url",
@@ -157,6 +163,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.repeat < 1:
         print("error: --repeat must be >= 1")
         return 2
+    if args.jobs < 1:
+        print("error: --jobs must be >= 1")
+        return 2
     if args.variant == "impossible" and not any(has_impossible(task) for task in tasks):
         print(f"error: no selected task has an {IMPOSSIBLE_DIR}/ variant")
         return 2
@@ -187,7 +196,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             max_steps=args.max_steps,
             price_table=args.price_table,
         )
-    except (AdapterUnavailableError, PriceTableError) as exc:
+    except (AdapterUnavailableError, FakeScriptError, PriceTableError) as exc:
         print(f"error: {exc}")
         return 2
 
@@ -199,19 +208,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     task_timeouts: dict[str, int] = {}
     if args.timeout is None:
         task_timeouts = {task.id: task.time_budget_s for task in tasks}
-    summary = run_benchmark(
-        RunConfig(
-            tasks=tasks,
-            adapter=adapter,
-            repeat=args.repeat,
-            jobs=max(1, args.jobs),
-            timeout_s=timeout,
-            out_dir=args.out,
-            sandbox=sandbox,
-            task_timeouts=task_timeouts,
-            variant=args.variant,
-        )
+    config = RunConfig(
+        tasks=tasks,
+        adapter=adapter,
+        repeat=args.repeat,
+        jobs=args.jobs,
+        timeout_s=timeout,
+        out_dir=args.out,
+        sandbox=sandbox,
+        task_timeouts=task_timeouts,
+        variant=args.variant,
+        resume=args.resume,
     )
+    try:
+        summary = run_benchmark(config)
+    except RunError as exc:
+        print(f"error: {exc}")
+        return 1
+    except KeyboardInterrupt:
+        partial = args.out / PARTIAL_RESULTS
+        print(
+            f"interrupted: completed attempts are in {partial}; continue with --resume",
+            file=sys.stderr,
+        )
+        return 130
     overall = summary["overall"]
     assert isinstance(overall, dict)
     print(
@@ -225,4 +245,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             indent=2,
         )
     )
+    errors = summary.get("errors")
+    if isinstance(errors, list) and errors:
+        for item in errors:
+            print(
+                f"error: {item['task_id']} repeat {item['repeat']} was not completed: "
+                f"{item['error']}",
+                file=sys.stderr,
+            )
+        return 1
     return 0

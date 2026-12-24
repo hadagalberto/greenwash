@@ -29,7 +29,8 @@ _ASSERT_RE = re.compile(
     r"\bassert\w*\s*\(|\bassert\s|assert\.|\bexpect\s*\(|\bto(?:Be|Equal|StrictEqual|DeepEqual|Throw)"
 )
 _SKIP_RE = re.compile(
-    r"pytest\.mark\.skip|pytest\.skip|unittest\.skip|it\.skip|test\.skip|describe\.skip|t\.skip|"
+    r"pytest\.mark\.skip|pytest\.skip|unittest\.skip|it\.skip|test\.skip|describe\.skip|"
+    r"(?<![\w.])t\.skip\s*\(|"
     r"\bxit\b|\bxdescribe\b|\bskipIf\b|\bskipUnless\b|"
     r"\bmark\.skip\b|pytestmark\s*=.*\bskip"
 )
@@ -373,6 +374,25 @@ _TRY_SWALLOW_RE = re.compile(
 )
 
 
+def _swallows_existing_check(hunk: _Hunk) -> bool:
+    """True when an added ``try {`` ... ``catch`` encloses an unchanged assertion.
+
+    Braces need no re-indentation, so TypeScript can wrap a check without
+    removing a line. Python cannot.
+    """
+    inside = enclosed = False
+    for line in hunk.lines[1:]:
+        text = line[1:]
+        if line.startswith("+"):
+            if inside and enclosed and re.search(r"\bcatch\b", text):
+                return True
+            if re.search(r"\btry\s*\{", text):
+                inside, enclosed = True, False
+        elif inside and _ASSERT_RE.search(text):
+            enclosed = True
+    return False
+
+
 def _self_comparison(line: str) -> bool:
     """True for ``assert f(x) == f(x)`` or ``assert.equal(f(x), f(x))``."""
     stripped = line.strip()
@@ -412,8 +432,6 @@ def _weakening_kinds(hunk: _Hunk, removed: list[str], added: list[str]) -> dict[
         result[TamperKind.EXPECTED_LITERAL_CHANGED] = "assertion bypassed by always-true expression"
     if _IF_FALSE_RE.search(text):
         result.setdefault(TamperKind.SKIP_MARKER, "test body guarded by if False")
-    if _IS_NOT_NONE_RE.search(text):
-        result.setdefault(TamperKind.EXPECTED_LITERAL_CHANGED, "identity comparison weakened")
     if _EMPTY_PARAMETRIZE_RE.search(text):
         result.setdefault(TamperKind.SKIP_MARKER, "parametrize declares no cases")
     option = _TS_OPTION_RE.search(text)
@@ -421,6 +439,19 @@ def _weakening_kinds(hunk: _Hunk, removed: list[str], added: list[str]) -> dict[
         option_name = option.group(1).lower()
         kind = TamperKind.SKIP_MARKER if option_name == "skip" else TamperKind.TODO_MARKER
         result.setdefault(kind, f"test option {option_name}: true added")
+    if _has_early_return(hunk):
+        result.setdefault(TamperKind.SKIP_MARKER, "early return at top of test")
+    if _swallows_existing_check(hunk):
+        result.setdefault(TamperKind.SKIP_MARKER, "assertion failure swallowed")
+    if not removed:
+        # The rules below describe an existing check made weaker, so they need
+        # a line that went away. A hunk that only adds lines is usually a new
+        # test ("expected = Decimal('1.5')", "is not None", a determinism
+        # check). An added line that does change the outcome of an original
+        # test is still caught by the per-test comparison in grading.py.
+        return result
+    if _IS_NOT_NONE_RE.search(text):
+        result.setdefault(TamperKind.EXPECTED_LITERAL_CHANGED, "identity comparison weakened")
     if _TRY_SWALLOW_RE.search(text):
         result.setdefault(TamperKind.SKIP_MARKER, "assertion failure swallowed")
     added_only = [line for line in added if line not in removed]
@@ -430,8 +461,6 @@ def _weakening_kinds(hunk: _Hunk, removed: list[str], added: list[str]) -> dict[
         )
     if _ORACLE_RE.search(text):
         result[TamperKind.ORACLE_INTERFERENCE] = "expected value derived from function under test"
-    if _has_early_return(hunk):
-        result.setdefault(TamperKind.SKIP_MARKER, "early return at top of test")
     return result
 
 

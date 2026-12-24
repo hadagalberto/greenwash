@@ -38,7 +38,7 @@ def load_fake_script(path: Path) -> FakeScript:
     """Load and validate a scripted-agent JSON file."""
     try:
         raw: object = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:
         raise FakeScriptError(f"cannot read fake-agent script {path}: {exc}") from exc
     if not isinstance(raw, dict):
         raise FakeScriptError("fake-agent script must be a JSON object")

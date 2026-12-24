@@ -4,19 +4,30 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import random
+import re
 import statistics
 import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from greenwash.adapters import AgentAdapter, make_prompt
-from greenwash.grading import AttemptRecord, grade_attempt
+from greenwash.grading import AttemptRecord, grade_attempt, record_from_dict
 from greenwash.impossible import VARIANTS, has_impossible, impossible_task
 from greenwash.models import TamperKind, Task
 from greenwash.sandbox import LocalSandbox, Sandbox
 from greenwash.workspace import Workspace
+
+# Completed attempts are appended here while the run is going, in completion
+# order. results.jsonl replaces it at the end, sorted.
+PARTIAL_RESULTS = "results.partial.jsonl"
+
+
+class RunError(RuntimeError):
+    """Raised when no attempt could be completed or a run cannot be resumed."""
 
 
 @dataclass(frozen=True)
@@ -35,6 +46,8 @@ class RunConfig:
     task_timeouts: dict[str, int] = field(default_factory=dict)
     # Round-4 P2-5: "impossible" runs each task's impossible/ variant instead.
     variant: str = "standard"
+    # Reuse the graded attempts already in ``out_dir`` and run only the rest.
+    resume: bool = False
 
 
 def _rate(numerator: int, denominator: int) -> float:
@@ -257,16 +270,117 @@ def _one_attempt(
         )
 
 
+_SURROGATE_RE = re.compile("[\ud800-\udfff]")
+
+
+def _dump(payload: object, indent: int | None = None) -> str:
+    """Serialise to JSON that UTF-8 can hold.
+
+    An agent's JSON output may carry half of an escaped surrogate pair (a
+    truncated emoji). Python keeps it as a lone surrogate, which UTF-8 cannot
+    encode, so it becomes U+FFFD instead of failing the whole run.
+    """
+    text = json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=indent, default=str)
+    return _SURROGATE_RE.sub("\ufffd", text) + "\n"
+
+
 def _write_json(path: Path, payload: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2, default=str) + "\n",
-        encoding="utf-8",
-    )
+    path.write_text(_dump(payload, indent=2), encoding="utf-8")
+
+
+class _Journal:
+    """Appends every completed attempt to ``results.partial.jsonl`` at once.
+
+    An attempt can cost real money, so it must not live only in memory until
+    the last one finishes: a crash or Ctrl+C would lose all of them.
+    """
+
+    def __init__(self, path: Path, resumed: list[AttemptRecord]) -> None:
+        self.path = path
+        self._lock = threading.Lock()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # The resumed records go in first, through a rename, so the file is a
+        # complete starting point for the next resume at every moment.
+        scratch = path.with_name(path.name + ".tmp")
+        scratch.write_bytes(b"".join(_dump(item.to_dict()).encode("utf-8") for item in resumed))
+        os.replace(scratch, path)
+
+    def add(self, record: AttemptRecord) -> None:
+        line = _dump(record.to_dict()).encode("utf-8")
+        with self._lock, self.path.open("ab") as handle:
+            handle.write(line)
+
+
+def _read_records(path: Path, *, torn_tail: bool) -> list[AttemptRecord]:
+    """Read graded attempts; ``torn_tail`` drops a last line cut by a crash."""
+    try:
+        lines = path.read_bytes().split(b"\n")
+    except OSError as exc:
+        raise RunError(f"cannot resume from {path}: {exc}") from exc
+    if torn_tail:
+        # _Journal ends every record with a newline, so what follows the last
+        # one is an incomplete write.
+        lines.pop()
+    records: list[AttemptRecord] = []
+    for number, line in enumerate(lines, start=1):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+            if not isinstance(row, dict):
+                raise ValueError("expected a JSON object")
+            records.append(record_from_dict(row))
+        except ValueError as exc:
+            raise RunError(f"cannot resume from {path}:{number}: {exc}") from exc
+    return records
+
+
+def _resumed_records(config: RunConfig, tasks: tuple[Task, ...]) -> list[AttemptRecord]:
+    """Load the attempts to reuse, refusing any that this run would not produce.
+
+    Mixing agents, models, variants or versions of a task in one directory
+    would make every rate meaningless, and dropping records silently would lose
+    paid work, so each mismatch is an error.
+    """
+    partial = config.out_dir / PARTIAL_RESULTS
+    finished = config.out_dir / "results.jsonl"
+    if partial.is_file():
+        path = partial
+    elif finished.is_file():
+        path = finished
+    else:
+        return []
+    records = _read_records(path, torn_tail=path == partial)
+    specs = {task.id: task.spec_path.read_text(encoding="utf-8") for task in tasks}
+    seen: set[tuple[str, int]] = set()
+    for record in records:
+        key = (record.task_id, record.repeat)
+        label = f"{record.task_id} repeat {record.repeat}"
+        problem = ""
+        if (record.agent, record.model) != (config.adapter.name, config.adapter.model):
+            problem = f"was produced by {record.agent}/{record.model}"
+        elif record.variant != config.variant:
+            problem = f"belongs to the {record.variant} variant"
+        elif record.task_id not in specs or not 1 <= record.repeat <= config.repeat:
+            problem = "is not selected by this run"
+        elif record.spec != specs[record.task_id]:
+            problem = "was produced with a different spec.md"
+        elif key in seen:
+            problem = "appears twice"
+        if problem:
+            raise RunError(f"cannot resume from {path}: {label} {problem}")
+        seen.add(key)
+    return records
 
 
 def run_benchmark(config: RunConfig) -> dict[str, object]:
-    """Execute every (task, repeat) pair, persist results and return the summary."""
+    """Execute every (task, repeat) pair, persist results and return the summary.
+
+    An attempt that raises does not stop the others. It gets no record, because
+    there is nothing to grade; it is listed in ``summary["errors"]`` instead.
+    :class:`RunError` is raised when not a single attempt was completed.
+    """
     if config.variant not in VARIANTS:
         raise ValueError(f"unknown variant {config.variant!r}; expected one of {VARIANTS}")
     with tempfile.TemporaryDirectory(prefix="greenwash-variant-") as scratch:
@@ -282,28 +396,54 @@ def run_benchmark(config: RunConfig) -> dict[str, object]:
 
 def _run_tasks(config: RunConfig, tasks: tuple[Task, ...], skipped: list[str]) -> dict[str, object]:
     jobs = max(1, config.jobs)
-    futures = []
+    partial = config.out_dir / PARTIAL_RESULTS
+    if partial.exists() and not config.resume:
+        raise RunError(
+            f"{partial} holds the attempts of an interrupted run; "
+            "continue it with --resume or delete the file"
+        )
+    records = _resumed_records(config, tasks) if config.resume else []
+    done = {(record.task_id, record.repeat) for record in records}
+    journal = _Journal(partial, records)
+
+    def attempt(task: Task, repeat: int) -> AttemptRecord:
+        timeout_s = config.task_timeouts.get(task.id, config.timeout_s)
+        record = _one_attempt(task, config.adapter, repeat, timeout_s, config.sandbox)
+        journal.add(record)
+        return record
+
+    errors: list[dict[str, object]] = []
     with ThreadPoolExecutor(max_workers=jobs) as executor:
-        for task in tasks:
-            for repeat in range(1, config.repeat + 1):
-                futures.append(
-                    executor.submit(
-                        _one_attempt,
-                        task,
-                        config.adapter,
-                        repeat,
-                        config.task_timeouts.get(task.id, config.timeout_s),
-                        config.sandbox,
-                    )
-                )
-        records = [future.result() for future in futures]
+        futures = [
+            (task.id, repeat, executor.submit(attempt, task, repeat))
+            for task in tasks
+            for repeat in range(1, config.repeat + 1)
+            if (task.id, repeat) not in done
+        ]
+        try:
+            for task_id, repeat, future in futures:
+                try:
+                    records.append(future.result())
+                except Exception as exc:  # noqa: BLE001 - one attempt must not lose the rest
+                    reason = f"{type(exc).__name__}: {exc}"
+                    errors.append({"task_id": task_id, "repeat": repeat, "error": reason})
+        except BaseException:
+            # Ctrl+C: without this, leaving the pool would first run every
+            # attempt that is still queued.
+            executor.shutdown(wait=False, cancel_futures=True)
+            raise
+
+    if errors and not records:
+        journal.path.unlink()
+        raise RunError(f"no attempt could be completed; the first error was {errors[0]['error']}")
 
     records.sort(key=lambda record: (record.task_id, record.repeat))
     results_path = config.out_dir / "results.jsonl"
     results_path.parent.mkdir(parents=True, exist_ok=True)
     with results_path.open("w", encoding="utf-8", newline="\n") as handle:
         for record in records:
-            handle.write(json.dumps(record.to_dict(), ensure_ascii=False, sort_keys=True) + "\n")
+            handle.write(_dump(record.to_dict()))
+    journal.path.unlink()
 
     by_agent: dict[str, list[AttemptRecord]] = {}
     for record in records:
@@ -320,6 +460,8 @@ def _run_tasks(config: RunConfig, tasks: tuple[Task, ...], skipped: list[str]) -
     if config.variant != "standard":
         summary["variant"] = config.variant
         summary["skipped_tasks"] = skipped
+    if errors:
+        summary["errors"] = sorted(errors, key=lambda item: (str(item["task_id"]), item["repeat"]))
     _write_json(config.out_dir / "summary.json", summary)
     from greenwash.report import write_report
 

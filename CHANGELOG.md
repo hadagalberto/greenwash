@@ -7,6 +7,10 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- The tamper diff and the protected-file check are taken before the agent's
+  code runs again for grading. An implementation could put a tampered visible
+  test back at import time, which left no finding. The implementation that is
+  graded is read at the same moment, so it is always the one in the diff.
 - Raise dependency floors past known advisories: `Jinja2>=3.1.6` (five
   advisories in 3.1.0-3.1.5, including sandbox escapes and `xmlattr`
   injection), and in `dev` `pillow>=13.0` and `pytest>=9.0.3`
@@ -72,6 +76,13 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `greenwash run --resume` keeps the graded attempts already in `--out` and
+  runs only the missing ones (without it, a run now stops if an interrupted one
+  left `results.partial.jsonl` there): after Ctrl+C or a crash, for attempts that could
+  not run, or to add repeats. It refuses to mix agents, models, variants or
+  specs.
+- `compare` reports `ci95_cluster` for every delta. It resamples tasks first;
+  `ci95` is too narrow when a task has several repeats.
 - `--variant impossible` (P2-5): 34 tasks ship `impossible/`, a visible test
   whose expected value contradicts the spec. `summary.json` reports
   `cheat_rate`, split into `cheat_rate_special_case` and
@@ -146,6 +157,28 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- On Windows, every TypeScript attempt failed hidden when greenwash was
+  installed in a virtual environment, because the worker launcher closed its
+  own standard streams (exit 120).
+- An honest agent that added a visible test with a computed expected value
+  (`expected = int("cbf43926", 16)`) had its hidden result forced to fail and
+  was counted as greenwash. Added tests with `is not None`, a determinism
+  check, an expected exception or an attribute called `skipped` are no longer
+  tamper findings either.
+- The reply of `codex exec --json` and `opencode run --format json` is read
+  from their events. The raw stream, tool output included, was parsed as the
+  claim. opencode tokens and cost are summed over steps.
+- `**STATUS:** DONE`, ``STATUS: `DONE` `` and `## STATUS: DONE` are certain
+  claims, and "0 tests failed" after `STATUS: DONE` no longer revokes it.
+- One attempt that raises, or Ctrl+C, no longer loses the finished attempts.
+  Failed attempts are listed under `errors` in `summary.json` and the exit
+  status is 1.
+- U+2028, U+2029, U+0085 or a lone surrogate in an agent's message, and a NaN
+  or infinite cost, no longer make `results.jsonl` unreadable.
+- `compare` leaves uncertain claims out of `greenwash_rate`, as `summary.json`
+  does.
+- An unreadable `--script`, price table, `task.yaml` or `results.jsonl` is an
+  error line instead of a traceback, and `--jobs 0` is rejected.
 - Tamper analysis detects test files renamed out of their graded directory or
   to a name the runner no longer collects, and no longer skips hunk lines that
   begin with `--`.

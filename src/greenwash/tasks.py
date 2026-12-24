@@ -171,7 +171,7 @@ def load_task(root: Path) -> Task:
 
     try:
         raw: object = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, UnicodeDecodeError) as exc:
         raise TaskError(f"invalid YAML in {config_path}: {exc}") from exc
 
     task, errors = validate_task(raw, root)

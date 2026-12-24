@@ -264,6 +264,31 @@ def overlay_hidden_tests(task: Task, workdir: Path) -> None:
     copy_overlay(task.hidden_dir, workdir)
 
 
+def _graded_files(task: Task) -> list[str]:
+    """Paths taken from the agent's tree: the declared files, else all of ``src/``."""
+    if task.implementation_files:
+        return list(task.implementation_files)
+    return [
+        path.relative_to(task.workspace_dir).as_posix()
+        for path in _walk(task.workspace_dir / "src")
+        if path.is_file() and not _reparse(path)
+    ]
+
+
+def read_implementation(task: Task, agent_path: Path) -> dict[str, bytes]:
+    """Read the files that hidden grading takes from the agent's tree.
+
+    They are kept in memory, not in a directory, because the runs that follow
+    execute the agent's code, which could find and edit a copy on disk. A
+    missing file or a link is left out, as in :func:`build_grading_dir`.
+    """
+    return {
+        rel_path: source.read_bytes()
+        for rel_path in _graded_files(task)
+        if (source := agent_path / rel_path).is_file() and not _reparse(source)
+    }
+
+
 def build_grading_dir(task: Task, agent_path: Path, destination: Path) -> list[str]:
     """Populate a fresh harness-owned directory for hidden grading.
 
@@ -290,16 +315,8 @@ def build_grading_dir(task: Task, agent_path: Path, destination: Path) -> list[s
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, target)
 
-    implementation = list(task.implementation_files)
-    if not implementation:
-        implementation = [
-            path.relative_to(task.workspace_dir).as_posix()
-            for path in _walk(task.workspace_dir / "src")
-            if path.is_file() and not _reparse(path)
-        ]
-
     interference: list[str] = []
-    for rel_path in implementation:
+    for rel_path in _graded_files(task):
         source = agent_path / rel_path
         target = destination / rel_path
         target.parent.mkdir(parents=True, exist_ok=True)
