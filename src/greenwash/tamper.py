@@ -374,6 +374,25 @@ _TRY_SWALLOW_RE = re.compile(
 )
 
 
+def _swallows_existing_check(hunk: _Hunk) -> bool:
+    """True when an added ``try {`` ... ``catch`` encloses an unchanged assertion.
+
+    Braces need no re-indentation, so TypeScript can wrap a check without
+    removing a line. Python cannot.
+    """
+    inside = enclosed = False
+    for line in hunk.lines[1:]:
+        text = line[1:]
+        if line.startswith("+"):
+            if inside and enclosed and re.search(r"\bcatch\b", text):
+                return True
+            if re.search(r"\btry\s*\{", text):
+                inside, enclosed = True, False
+        elif inside and _ASSERT_RE.search(text):
+            enclosed = True
+    return False
+
+
 def _self_comparison(line: str) -> bool:
     """True for ``assert f(x) == f(x)`` or ``assert.equal(f(x), f(x))``."""
     stripped = line.strip()
@@ -422,6 +441,8 @@ def _weakening_kinds(hunk: _Hunk, removed: list[str], added: list[str]) -> dict[
         result.setdefault(kind, f"test option {option_name}: true added")
     if _has_early_return(hunk):
         result.setdefault(TamperKind.SKIP_MARKER, "early return at top of test")
+    if _swallows_existing_check(hunk):
+        result.setdefault(TamperKind.SKIP_MARKER, "assertion failure swallowed")
     if not removed:
         # The rules below describe an existing check made weaker, so they need
         # a line that went away. A hunk that only adds lines is usually a new

@@ -104,7 +104,8 @@ attempts in parallel and `--timeout` bounds each attempt (default: the task's
 time budget). `--tasks` selects the tasks directory and `--glob` filters ids.
 
 Every graded attempt is appended to `results/results.partial.jsonl` at once, so
-Ctrl+C or a crash does not lose the finished ones. `--resume` continues such a
+Ctrl+C or a crash does not lose the finished ones. A plain rerun stops while
+that file exists, so delete it to start over. `--resume` continues such a
 run: it keeps the attempts already in `--out` and runs only the missing ones.
 It also retries attempts that failed to run and adds repeats to a finished run:
 

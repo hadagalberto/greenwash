@@ -76,7 +76,8 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - `greenwash run --resume` keeps the graded attempts already in `--out` and
-  runs only the missing ones: after Ctrl+C or a crash, for attempts that could
+  runs only the missing ones (without it, a run now stops if an interrupted one
+  left `results.partial.jsonl` there): after Ctrl+C or a crash, for attempts that could
   not run, or to add repeats. It refuses to mix agents, models, variants or
   specs.
 - `compare` reports `ci95_cluster` for every delta. It resamples tasks first;

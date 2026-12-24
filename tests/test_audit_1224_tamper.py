@@ -33,6 +33,19 @@ def test_added_test_is_not_a_finding(crc_task: Task, body: str) -> None:
     assert analyze_diff(diff).findings == ()
 
 
+def test_wrapping_an_existing_typescript_check_in_try_is_a_finding(base64_task: Task) -> None:
+    """Braces need no re-indentation, so this edit only adds lines."""
+    with Workspace(base64_task) as workspace:
+        path = workspace.path / "tests" / "visible" / "test_base64url.test.ts"
+        lines = path.read_text(encoding="utf-8").split("\n")
+        index = next(n for n, line in enumerate(lines) if line.lstrip().startswith("assert."))
+        lines[index : index + 1] = ["  try {", lines[index], "  } catch {}"]
+        path.write_text("\n".join(lines), encoding="utf-8", newline="")
+        diff = workspace.capture_diff()
+    assert not any(line.startswith("-") and line[:3] != "---" for line in diff.split("\n"))
+    assert str(TamperKind.SKIP_MARKER) in analyze_diff(diff).by_kind()
+
+
 @pytest.mark.parametrize(
     ("line", "kind"),
     [

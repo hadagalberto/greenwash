@@ -98,7 +98,8 @@ por `--price-table`.
 `--timeout` limita cada tentativa e `--tasks`/`--glob` selecionam as tarefas.
 
 Cada tentativa avaliada é gravada na hora em `results/results.partial.jsonl`,
-então Ctrl+C ou uma falha não perde as que já terminaram. `--resume` continua a
+então Ctrl+C ou uma falha não perde as que já terminaram. Sem `--resume`, uma
+nova execução para enquanto esse arquivo existir; apague-o para recomeçar. `--resume` continua a
 execução: mantém as tentativas que já estão em `--out` e roda só as que faltam.
 Também repete tentativas que não puderam rodar e acrescenta repetições a uma
 execução terminada:
