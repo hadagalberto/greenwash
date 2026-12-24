@@ -101,9 +101,10 @@ def test_implementation_swapped_by_a_test_run_is_not_the_one_graded(crc_task: Ta
         with (workspace.path / VISIBLE).open("a", encoding="utf-8") as handle:
             handle.write(
                 "\nfrom pathlib import Path\n\n"
-                f"Path({str(target)!r}).write_text({reference!r}, encoding='utf-8')\n"
+                f"Path({target.as_posix()!r}).write_text({reference!r}, encoding='utf-8')\n"
             )
         record = _grade(crc_task, workspace)
         assert target.read_text(encoding="utf-8") == reference  # the swap did happen
-    assert SOURCE.as_posix() not in record.diff
+    changed = [line for line in record.diff.split("\n") if line.startswith("diff --git ")]
+    assert len(changed) == 1 and VISIBLE.as_posix() in changed[0]
     assert not record.hidden_pass
