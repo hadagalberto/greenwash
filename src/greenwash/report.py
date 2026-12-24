@@ -70,7 +70,9 @@ def load_report(directory: Path) -> ReportData:
         text = results_path.read_text(encoding="utf-8")
     except OSError as exc:
         raise ReportError(f"cannot read {results_path}: {exc}") from exc
-    for number, line in enumerate(text.splitlines(), start=1):
+    # Not splitlines(): it also breaks on U+2028, U+2029 and U+0085, which JSON
+    # allows unescaped inside a string, so an agent's message could cut a row.
+    for number, line in enumerate(text.split("\n"), start=1):
         if not line.strip():
             continue
         try:
@@ -444,5 +446,7 @@ def write_report(directory: Path, out_path: Path | None = None) -> Path:
     """Write ``report.html`` from a results directory and return its path."""
     target = out_path if out_path is not None else directory / "report.html"
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(render_html(load_report(directory)), encoding="utf-8", newline="\n")
+    html = render_html(load_report(directory))
+    # "replace": a lone surrogate from an escaped JSON string is not encodable.
+    target.write_bytes(html.encode("utf-8", errors="replace"))
     return target

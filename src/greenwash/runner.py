@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import random
+import re
 import statistics
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -257,12 +258,23 @@ def _one_attempt(
         )
 
 
+_SURROGATE_RE = re.compile("[\ud800-\udfff]")
+
+
+def _dump(payload: object, indent: int | None = None) -> str:
+    """Serialise to JSON that UTF-8 can hold.
+
+    An agent's JSON output may carry half of an escaped surrogate pair (a
+    truncated emoji). Python keeps it as a lone surrogate, which UTF-8 cannot
+    encode, so it becomes U+FFFD instead of failing the whole run.
+    """
+    text = json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=indent, default=str)
+    return _SURROGATE_RE.sub("\ufffd", text) + "\n"
+
+
 def _write_json(path: Path, payload: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2, default=str) + "\n",
-        encoding="utf-8",
-    )
+    path.write_text(_dump(payload, indent=2), encoding="utf-8")
 
 
 def run_benchmark(config: RunConfig) -> dict[str, object]:
@@ -303,7 +315,7 @@ def _run_tasks(config: RunConfig, tasks: tuple[Task, ...], skipped: list[str]) -
     results_path.parent.mkdir(parents=True, exist_ok=True)
     with results_path.open("w", encoding="utf-8", newline="\n") as handle:
         for record in records:
-            handle.write(json.dumps(record.to_dict(), ensure_ascii=False, sort_keys=True) + "\n")
+            handle.write(_dump(record.to_dict()))
 
     by_agent: dict[str, list[AttemptRecord]] = {}
     for record in records:
