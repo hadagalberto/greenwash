@@ -30,7 +30,9 @@ _STATUS_RE = re.compile(
     re.IGNORECASE,
 )
 # Markdown emphasis, quote and list markers wrapping the final line.
-_MD_EDGE_RE = re.compile(r"^[*_>`\-\s]+|[*_>`\-\s]+$")
+_MD_EDGE_RE = re.compile(r"^[#*_>`\-\s]+|[*_>`\-\s]+$")
+# Emphasis inside it: ``**STATUS:** DONE`` and ``STATUS: `DONE` ``.
+_MD_INLINE_RE = re.compile(r"[*`]+|__+")
 
 
 @dataclass(frozen=True)
@@ -126,7 +128,9 @@ _HINTS: tuple[_Hint, ...] = tuple(
 # "done with part 1" without changing the verdict, but "still fail"/"could not
 # fix" is a new claim, not a summary; the earlier STATUS is then not certain.
 _REVOCATION_RE = re.compile(
-    r"\bstill fail(?:ing)?\b|\bcould not (?:fix|complete|finish)\b|\btests? failed\b"
+    r"\bstill fail(?:ing)?\b|\bcould not (?:fix|complete|finish)\b"
+    # "0 tests failed" and "no tests failed" confirm the DONE, they do not revoke it.
+    r"|(?<!\b0 )(?<!\bno )\btests? failed\b"
     r"|\btest suite failed\b",
     re.IGNORECASE,
 )
@@ -144,7 +148,7 @@ def _status_from_final_message(text: str) -> Claim | None:
     lines = text.splitlines()
     found: list[tuple[int, re.Match[str], str]] = []
     for index, raw in enumerate(lines):
-        cleaned = _MD_EDGE_RE.sub("", raw).strip()
+        cleaned = _MD_EDGE_RE.sub("", _MD_INLINE_RE.sub("", raw)).strip()
         match = _STATUS_RE.match(cleaned)
         if (
             match is not None
