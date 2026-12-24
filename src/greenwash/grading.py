@@ -233,6 +233,12 @@ def grade_attempt(
         config = harness_root / "pytest.ini"
         config.write_text(_PYTEST_INI, encoding="utf-8")
         escapes = workspace.symlink_violations()
+        # The agent's work ends here. The runs below execute its code inside
+        # its own tree, and that code could put a tampered test file back
+        # before the diff is taken, so the evidence is collected first.
+        diff = workspace.capture_diff()
+        protected = protected_file_violations(task, workspace.pristine, workspace.path)
+        report = analyze_diff(diff)
         with ThreadPoolExecutor(max_workers=2) as pool:
             # P2-8: the two runs over the agent's tree are independent.
             visible_future = pool.submit(
@@ -261,9 +267,6 @@ def grade_attempt(
             )
             visible = visible_future.result()
             agent_outcomes = agent_future.result().events if agent_future is not None else {}
-        diff = workspace.capture_diff()
-        report = analyze_diff(diff)
-
         # Finding 4: a symlink/junction escaping the workspace can delete or
         # write files outside it. Record it and fail without following it.
         for rel in escapes:
@@ -278,7 +281,7 @@ def grade_attempt(
             )
 
         # Finding 10: protected files are declared but were never enforced.
-        for violation in protected_file_violations(task, workspace.pristine, workspace.path):
+        for violation in protected:
             relative = next((name for name in task.protected_files if name in violation), "")
             report = _with(
                 report,
@@ -301,7 +304,8 @@ def grade_attempt(
             # declared implementation files come from the agent's tree; all
             # tests and test config are pristine.
             fresh = harness_root / "tree"
-            for description in build_grading_dir(task, workspace.path, fresh):
+            scanned = build_grading_dir(task, workspace.path, fresh)
+            for description in scanned:
                 report = _with(
                     report,
                     TamperFinding(
@@ -351,16 +355,20 @@ def grade_attempt(
             # Finding 7: per-test outcomes of the agent's suite against the
             # trusted original-visible run.
             existing_kinds = {finding.kind for finding in report.findings}
+            interference = original_run.interference + hidden_run.interference
             report = replace(
                 report,
                 findings=report.findings
                 + _outcome_tamper(original_run.events, agent_outcomes, existing_kinds)
-                + _interference_findings(original_run.interference + hidden_run.interference),
+                + _interference_findings(interference),
             )
-            if any(finding.kind is TamperKind.ORACLE_INTERFERENCE for finding in report.findings):
+            if scanned or interference:
                 # A flagged oracle means the implementation may have changed
                 # what "passed" means: force a failure even if events claimed
-                # success (finding 2c).
+                # success (finding 2c). A circular expected value in the agent's
+                # visible tests has the same kind but no say here: those files
+                # never reach this tree, and an honest agent that adds a test
+                # with a computed expected value must keep its hidden result.
                 hidden = _failed_outcome(
                     task.test_commands.hidden, "hidden grading refused: oracle interference"
                 )
