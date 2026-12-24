@@ -164,7 +164,8 @@ greenwash compare results-baseline/ results-candidato/ --out compare/
 
 `compare` pareia tentativas por `(task_id, repeat)` e reporta taxas antes e
 depois, deltas por par, contagem de vitórias/empates/derrotas e ICs 95% bootstrap
-calculados sobre as diferenças dos pares. Tentativas presentes em apenas um
+calculados sobre as diferenças dos pares (`ci95`; com várias repetições por
+tarefa, cite `ci95_cluster`, que reamostra tarefas, pois `ci95` fica estreito demais). Tentativas presentes em apenas um
 diretório são listadas como não pareadas e excluídas dos deltas. O resultado
 completo é impresso em JSON e, com `--out`, salvo em `compare/compare.json`.
 

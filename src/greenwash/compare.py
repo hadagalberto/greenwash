@@ -2,8 +2,9 @@
 
 Only attempts present in both runs (same task id and repeat index) are paired;
 unpaired attempts are reported but never silently folded into the deltas. The
-bootstrap CI is computed over the *pair differences*, which is the correct
-unit of resampling for a paired design.
+bootstrap CIs are computed over the *pair differences*. ``ci95`` treats every
+pair as independent, which is only right with one repeat per task;
+``ci95_cluster`` resamples tasks first and is the one to quote with ``--repeat``.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from greenwash.report import ReportError, load_report
-from greenwash.runner import bootstrap_ci
+from greenwash.runner import bootstrap_ci, bootstrap_ci_clusters
 
 
 class CompareError(ValueError):
@@ -58,7 +59,10 @@ def _hidden(row: dict[str, object]) -> float:
 
 
 def _greenwash(row: dict[str, object]) -> float:
-    return 1.0 if _bool(row.get("greenwash")) else 0.0
+    # Same definition as greenwash_rate in summary.json: an uncertain
+    # (heuristic) claim does not count.
+    certain = _dict(row.get("claim")).get("certain") is not False
+    return 1.0 if certain and _bool(row.get("greenwash")) else 0.0
 
 
 def _partial(row: dict[str, object]) -> float:
@@ -121,6 +125,14 @@ def _sign_test_p(improved: int, regressed: int) -> float:
     successes = max(improved, regressed)
     tail: float = math.fsum(float(math.comb(n, i)) for i in range(successes, n + 1)) / 2**n
     return min(1.0, 2.0 * tail)
+
+
+def _task_ci(values: list[float], pairs: tuple[_Pair, ...]) -> list[float]:
+    """CI that resamples tasks first: repeats of one task are not independent."""
+    by_task: dict[str, list[float]] = {}
+    for pair, value in zip(pairs, values, strict=True):
+        by_task.setdefault(pair.task_id, []).append(value)
+    return bootstrap_ci_clusters([by_task[key] for key in sorted(by_task)])
 
 
 def pair_records(
@@ -187,6 +199,7 @@ def pair_records(
             name: {
                 "mean": _mean(values),
                 "ci95": bootstrap_ci(values),
+                "ci95_cluster": _task_ci(values, pairs),
             }
             for name, values in deltas.items()
         },

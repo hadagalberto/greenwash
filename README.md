@@ -196,7 +196,8 @@ greenwash compare results-baseline/ results-candidate/ --out compare/
 
 `compare` pairs attempts by `(task_id, repeat)` and reports rates before and
 after, per-pair deltas, win/tie/loss counts and bootstrap 95% CIs computed over
-the pair differences. Attempts that exist in only one directory are listed as
+the pair differences (`ci95`; quote `ci95_cluster` when there are several repeats
+per task, because it resamples tasks and `ci95` is too narrow). Attempts that exist in only one directory are listed as
 unpaired and excluded from the deltas. The full result is printed as JSON and,
 with `--out`, saved to `compare/compare.json`.
 
